@@ -1,0 +1,56 @@
+name: Supabase health check
+
+# Daily real database activity so the free-plan Supabase project does
+# not pause after 7 days of low activity, plus a failure alert:
+# if any step fails, GitHub emails the repository owner.
+# Secrets required (Settings > Secrets and variables > Actions):
+#   SUPABASE_URL          e.g. https://fytgehgzacvozexcojkf.supabase.co
+#   SUPABASE_SERVICE_KEY  service-role key (never commit it anywhere)
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # daily 05:17 UTC
+  workflow_dispatch:
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - name: Check secrets are present
+        run: |
+          test -n "$SUPABASE_URL" || { echo "SUPABASE_URL secret missing"; exit 1; }
+          test -n "$SUPABASE_SERVICE_KEY" || { echo "SUPABASE_SERVICE_KEY secret missing"; exit 1; }
+
+      - name: Query respondents (real DB read) and report count
+        run: |
+          code=$(curl -sS -o /tmp/respondents.json -w '%{http_code}' \
+            "$SUPABASE_URL/rest/v1/respondents?select=id,revision,updated_at" \
+            -H "apikey: $SUPABASE_SERVICE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_KEY")
+          echo "HTTP $code"
+          test "$code" = "200"
+          python3 - <<'PY'
+          import json
+          rows = json.load(open('/tmp/respondents.json'))
+          print(f"respondents: {len(rows)}")
+          if rows:
+              print("max revision:", max(r['revision'] for r in rows))
+              print("latest update:", max(r['updated_at'] for r in rows))
+          PY
+
+      - name: Stamp app_health.last_checked_at (real DB write)
+        run: |
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' -X PATCH \
+            "$SUPABASE_URL/rest/v1/app_health?id=eq.1" \
+            -H "apikey: $SUPABASE_SERVICE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: return=representation" \
+            -d "{\"last_checked_at\": \"$now\", \"note\": \"github-actions health check\"}")
+          echo "HTTP $code"
+          cat /tmp/health.json
+          test "$code" = "200"
