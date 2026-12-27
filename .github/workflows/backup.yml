@@ -1,0 +1,40 @@
+name: Supabase weekly backup
+
+# Weekly pg_dump of the whole database, stored as a workflow artifact
+# for 30 days. Download it from the Actions run page if ever needed;
+# restore with psql against a fresh Supabase/Postgres database.
+# Secret required (Settings > Secrets and variables > Actions):
+#   SUPABASE_DB_URL  postgres connection string from Supabase dashboard
+#                    (Settings > Database > Connection string, URI).
+#                    Use the session/direct connection, not transaction
+#                    pooling, so pg_dump works. Never commit it.
+
+on:
+  schedule:
+    - cron: "43 5 * * 1" # Mondays 05:43 UTC
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    steps:
+      - name: Check secret is present
+        run: test -n "$SUPABASE_DB_URL" || { echo "SUPABASE_DB_URL secret missing"; exit 1; }
+
+      - name: pg_dump (Postgres 17 client in Docker)
+        run: |
+          stamp=$(date -u +%Y%m%d)
+          docker run --rm -e PGCONNECT_TIMEOUT=30 postgres:17 \
+            pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges \
+            > "calcrevolutions-backup-$stamp.sql"
+          ls -lh calcrevolutions-backup-*.sql
+          grep -c "CREATE TABLE" calcrevolutions-backup-*.sql
+
+      - name: Upload backup artifact (30 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-backup
+          path: calcrevolutions-backup-*.sql
+          retention-days: 30
