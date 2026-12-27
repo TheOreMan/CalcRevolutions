@@ -1,15 +1,33 @@
 import Dexie, { type Table } from "dexie";
-import type { Respondent } from "./domain/types";
+import type { LocalRespondent } from "./sync";
 
-// Phase 1: local IndexedDB only (autosave on every change).
-// Phase 2 adds Supabase sync on top of this local replica.
+// Local IndexedDB replica. Phase 1 stored plain respondents; phase 2
+// adds sync bookkeeping (baseRevision / dirty / deletedAt / conflict).
+// The version-2 upgrade backfills those fields so existing local
+// respondents are kept and simply start out as "never synced".
 class CalcDb extends Dexie {
-  respondents!: Table<Respondent, string>;
+  respondents!: Table<LocalRespondent, string>;
   constructor() {
     super("calcrevolutions");
     this.version(1).stores({
       respondents: "uuid, id, status, updatedAt",
     });
+    this.version(2)
+      .stores({
+        respondents: "uuid, id, status, updatedAt",
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table("respondents")
+          .toCollection()
+          .modify((r: Record<string, unknown>) => {
+            r.baseRevision = r.baseRevision ?? null;
+            r.dirty = r.dirty ?? true;
+            r.deletedAt = r.deletedAt ?? null;
+            r.lastSyncedAt = r.lastSyncedAt ?? null;
+            r.conflict = r.conflict ?? null;
+          });
+      });
   }
 }
 

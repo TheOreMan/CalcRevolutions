@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { db } from "./db";
+import { supabase, supabaseConfigured, type Role } from "./supabaseClient";
+import {
+  asLocal, resolveConflict, syncNow, syncStatusOf,
+  type ConflictChoice, type LocalRespondent,
+} from "./sync";
 import { CATEGORIES, MET_TABLE_VERSION, SUBCATEGORIES, subcategoryByCode } from "./domain/catalog";
 import {
   analyzePeriod,
@@ -24,7 +29,7 @@ import {
   type Unit,
 } from "./domain/types";
 
-type View = "list" | "editor" | "analysis" | "import";
+type View = "list" | "editor" | "analysis" | "import" | "conflicts";
 
 const UNITS: Unit[] = ["min/day", "h/day", "h/week", "h/month"];
 
@@ -40,24 +45,104 @@ function cloneWithNewUuids(period: Period): Period {
 
 export default function App() {
   const [lang, setLang] = useState<Language>("lv");
-  const [respondents, setRespondents] = useState<Respondent[]>([]);
+  const [respondents, setRespondents] = useState<LocalRespondent[]>([]);
   const [selectedUuid, setSelectedUuid] = useState<string | null>(null);
   const [view, setView] = useState<View>("list");
   const [search, setSearch] = useState("");
   const [bmrMethod, setBmrMethod] = useState<BmrMethod>("mifflin");
   const [previews, setPreviews] = useState<ImportPreview[]>([]);
   const [savedAt, setSavedAt] = useState<string>("");
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [role, setRole] = useState<Role | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [lastSync, setLastSync] = useState<string>("");
+  const [syncErrors, setSyncErrors] = useState<string[]>([]);
+  const [online, setOnline] = useState(navigator.onLine);
+  const roleRef = useRef<Role | null>(null);
+  roleRef.current = role;
+
+  const reload = useCallback(async () => {
+    const all = await db.respondents.toArray();
+    setRespondents(all.sort((a, b) => a.id.localeCompare(b.id)));
+  }, []);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  const doSync = useCallback(async () => {
+    if (!supabase || syncing) return;
+    setSyncing(true);
+    try {
+      const report = await syncNow(roleRef.current === "admin" || roleRef.current === "interviewer");
+      setLastSync(new Date(report.at).toLocaleTimeString());
+      setSyncErrors(report.errors);
+      await reload();
+    } finally {
+      setSyncing(false);
+    }
+  }, [reload, syncing]);
+
+  // Session + role; auto-sync on login. Local data stays usable offline
+  // and logged out — sync simply does not run without a session.
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    const applySession = async (email: string | null, userId: string | null) => {
+      setUserEmail(email);
+      if (!userId) { setRole(null); return; }
+      const { data } = await client.from("profiles").select("role").eq("id", userId).single();
+      setRole((data?.role as Role) ?? "interviewer");
+      void doSync();
+    };
+    void client.auth.getSession().then(({ data }) =>
+      applySession(data.session?.user.email ?? null, data.session?.user.id ?? null));
+    const { data: sub } = client.auth.onAuthStateChange((_e, session) => {
+      void applySession(session?.user.email ?? null, session?.user.id ?? null);
+    });
+    return () => sub.subscription.unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    db.respondents.toArray().then((all) =>
-      setRespondents(all.sort((a, b) => a.id.localeCompare(b.id))),
-    );
-  }, []);
+    const onOnline = () => { setOnline(true); void doSync(); };
+    const onOffline = () => setOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [doSync]);
+
+  const login = async () => {
+    if (!supabase) return;
+    setLoginError("");
+    const { error } = await supabase.auth.signInWithPassword({
+      email: loginEmail, password: loginPassword,
+    });
+    if (error) setLoginError(error.message);
+    setLoginPassword("");
+  };
+
+  const logout = async () => { await supabase?.auth.signOut(); };
 
   const selected = respondents.find((r) => r.uuid === selectedUuid) ?? null;
 
   const save = useCallback(async (r: Respondent) => {
-    const updated = { ...r, updatedAt: new Date().toISOString(), revision: r.revision + 1 };
+    const existing = await db.respondents.get(r.uuid);
+    const updated: LocalRespondent = {
+      ...(existing ?? asLocal(r)),
+      ...r,
+      baseRevision: existing?.baseRevision ?? null,
+      deletedAt: existing?.deletedAt ?? null,
+      lastSyncedAt: existing?.lastSyncedAt ?? null,
+      conflict: existing?.conflict ?? null,
+      dirty: true,
+      updatedAt: new Date().toISOString(),
+      revision: r.revision + 1,
+    };
     await db.respondents.put(updated);
     setRespondents((prev) => {
       const rest = prev.filter((x) => x.uuid !== updated.uuid);
@@ -101,8 +186,23 @@ export default function App() {
     setPreviews((prev) => prev.filter((p) => p !== preview));
   };
 
+  const deleteRespondent = async (r: LocalRespondent) => {
+    if (!window.confirm(t(lang, "confirmDelete"))) return;
+    if (r.baseRevision === null) {
+      await db.respondents.delete(r.uuid); // never synced: nothing to tombstone
+    } else {
+      await db.respondents.put({ ...r, deletedAt: new Date().toISOString(), dirty: true });
+    }
+    setView("list");
+    await reload();
+    void doSync();
+  };
+
+  const visible = respondents.filter((r) => r.deletedAt === null);
+  const conflicts = visible.filter((r) => r.conflict);
   const filtered = useMemo(
-    () => respondents.filter((r) => r.id.toLowerCase().includes(search.toLowerCase())),
+    () => visible.filter((r) => r.id.toLowerCase().includes(search.toLowerCase())),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [respondents, search],
   );
 
@@ -115,11 +215,60 @@ export default function App() {
         </div>
         <div className="row">
           {savedAt && <small>{t(lang, "autosaved")} {savedAt}</small>}
+          <span className="badge">{online ? t(lang, "online") : t(lang, "offline")}</span>
+          {supabaseConfigured && userEmail && (
+            <>
+              <small>
+                {t(lang, "loggedInAs")} {userEmail}
+                {role && <> · {t(lang, `role_${role}`)}</>}
+              </small>
+              <button onClick={() => void doSync()} disabled={syncing || !online}>
+                {syncing ? t(lang, "syncing") : t(lang, "syncNow")}
+              </button>
+              <small>{t(lang, "lastSync")}: {lastSync || t(lang, "never")}</small>
+              <button onClick={() => void logout()}>{t(lang, "logout")}</button>
+            </>
+          )}
+          {supabaseConfigured && !userEmail && (
+            <>
+              <input placeholder={t(lang, "email")} type="email" value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)} />
+              <input placeholder={t(lang, "password")} type="password" value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void login(); }} />
+              <button onClick={() => void login()}>{t(lang, "login")}</button>
+            </>
+          )}
           <button onClick={() => setLang("lv")} disabled={lang === "lv"}>LV</button>
           <button onClick={() => setLang("en")} disabled={lang === "en"}>EN</button>
         </div>
       </header>
       <main>
+        {!supabaseConfigured && (
+          <section className="card warn">{t(lang, "supabaseNotConfigured")}</section>
+        )}
+        {loginError && (
+          <section className="card closure-bad">{t(lang, "loginFailed")}: {loginError}</section>
+        )}
+        {role === "researcher" && (
+          <section className="card warn">{t(lang, "readOnly")}</section>
+        )}
+        {syncErrors.length > 0 && (
+          <section className="card closure-bad">
+            {t(lang, "syncErrors")}: {syncErrors.join("; ")}
+          </section>
+        )}
+        {conflicts.length > 0 && view !== "conflicts" && (
+          <section className="card">
+            <button className="primary" onClick={() => setView("conflicts")}>
+              {t(lang, "conflicts")} ({conflicts.length})
+            </button>
+          </section>
+        )}
+        {view === "conflicts" && (
+          <Conflicts lang={lang} conflicts={conflicts}
+            onResolved={async () => { await reload(); }} />
+        )}
         {view === "list" && (
           <section className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
@@ -130,10 +279,14 @@ export default function App() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
-                <button className="primary" onClick={createRespondent}>
-                  {t(lang, "newRespondent")}
-                </button>
-                <button onClick={() => setView("import")}>{t(lang, "importExcel")}</button>
+                {role !== "researcher" && (
+                  <>
+                    <button className="primary" onClick={createRespondent}>
+                      {t(lang, "newRespondent")}
+                    </button>
+                    <button onClick={() => setView("import")}>{t(lang, "importExcel")}</button>
+                  </>
+                )}
               </div>
             </div>
             <table>
@@ -152,11 +305,20 @@ export default function App() {
                     <td>{r.periods.length}</td>
                     <td>{Math.round(completeness(r) * 100)}%</td>
                     <td className="warn">{validateRespondent(r).length}</td>
-                    <td><span className="badge">{t(lang, "localOnly")}</span></td>
+                    <td>
+                      <span className="badge">
+                        {t(lang, `sync_${syncStatusOf(r, supabaseConfigured && !!userEmail)}`)}
+                      </span>
+                    </td>
                     <td>
                       <button onClick={() => { setSelectedUuid(r.uuid); setView("editor"); }}>
                         {t(lang, "editor")}
-                      </button>
+                      </button>{" "}
+                      {role !== "researcher" && (
+                        <button className="danger" onClick={() => void deleteRespondent(r)}>
+                          {t(lang, "delete")}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -208,10 +370,14 @@ export default function App() {
                 onClick={() => setView("editor")}>{t(lang, "editor")}</button>
               <button className={view === "analysis" ? "active" : ""}
                 onClick={() => setView("analysis")}>{t(lang, "analysis")}</button>
-              <span className="badge">{t(lang, "localOnly")}</span>
+              <span className="badge">
+                {t(lang, `sync_${syncStatusOf(selected, supabaseConfigured && !!userEmail)}`)}
+              </span>
             </div>
             {view === "editor" ? (
-              <Editor lang={lang} respondent={selected} update={updateSelected} />
+              <fieldset disabled={role === "researcher"} style={{ border: 0, padding: 0, margin: 0 }}>
+                <Editor lang={lang} respondent={selected} update={updateSelected} />
+              </fieldset>
             ) : (
               <Analysis lang={lang} respondent={selected}
                 method={bmrMethod} setMethod={setBmrMethod} />
@@ -536,6 +702,79 @@ function Analysis({
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+
+function Conflicts({
+  lang, conflicts, onResolved,
+}: {
+  lang: Language;
+  conflicts: LocalRespondent[];
+  onResolved: () => Promise<void>;
+}) {
+  const [message, setMessage] = useState("");
+  const resolve = async (uuid: string, choice: ConflictChoice) => {
+    const res = await resolveConflict(uuid, choice);
+    if (!res.ok) setMessage(res.error ?? "error");
+    else if (res.merge && res.merge.differingPeriods.length > 0) {
+      setMessage(
+        res.merge.differingPeriods
+          .map((d) => `${d.mineName || d.uuid} / ${d.theirsName || d.uuid}`)
+          .join("; "),
+      );
+    } else setMessage("");
+    await onResolved();
+  };
+  const summary = (r: Respondent, updated: string | null, revision: number | null) => (
+    <div>
+      <strong>{r.id || "—"}</strong> · {r.periods.length} {t(lang, "periodsCount")}
+      <br />
+      <small className="muted">
+        {t(lang, "updatedAtLabel")}: {updated ? new Date(updated).toLocaleString() : "—"}
+        {revision !== null && <> · {t(lang, "revisionLabel")} {revision}</>}
+      </small>
+      <ul>
+        {r.periods.map((p) => (
+          <li key={p.uuid}>{p.name || p.from || p.uuid} ({p.from} – {p.to})</li>
+        ))}
+      </ul>
+    </div>
+  );
+  return (
+    <section className="card">
+      <h2>{t(lang, "conflicts")} ({conflicts.length})</h2>
+      <p>{t(lang, "conflictHint")}</p>
+      {message && <p className="warn">{message}</p>}
+      {conflicts.map((r) => (
+        <div key={r.uuid} className="daytype">
+          {r.conflict!.serverDeleted && <p className="closure-bad">{t(lang, "serverDeleted")}</p>}
+          <div className="row" style={{ alignItems: "start" }}>
+            <div style={{ flex: 1 }}>
+              <h3>{t(lang, "mine")}</h3>
+              {summary(r, r.updatedAt, r.baseRevision)}
+            </div>
+            <div style={{ flex: 1 }}>
+              <h3>{t(lang, "theirs")}</h3>
+              {summary(r.conflict!.serverData, r.conflict!.serverUpdatedAt, r.conflict!.serverRevision)}
+            </div>
+          </div>
+          <div className="row">
+            <button className="primary" onClick={() => void resolve(r.uuid, "mine")}>
+              {t(lang, "keepMine")}
+            </button>
+            <button onClick={() => void resolve(r.uuid, "theirs")}>
+              {t(lang, "takeTheirs")}
+            </button>
+            {!r.conflict!.serverDeleted && (
+              <button onClick={() => void resolve(r.uuid, "merge")}>
+                {t(lang, "mergePeriods")}
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
     </section>
   );
 }
