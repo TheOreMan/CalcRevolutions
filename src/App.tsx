@@ -21,6 +21,8 @@ import {
   type CategoryTotals,
 } from "./domain/calc";
 import { t, warningLabel } from "./domain/i18n";
+import { APP_VERSION } from "./domain/version";
+import { CHANGELOG } from "./domain/changelog";
 import { parseLegacyWorkbook, type ImportPreview } from "./domain/legacyExcel";
 import {
   duplicateDayType,
@@ -36,7 +38,7 @@ import {
   type Unit,
 } from "./domain/types";
 
-type View = "list" | "editor" | "analysis" | "import" | "conflicts";
+type View = "list" | "editor" | "analysis" | "import" | "conflicts" | "versions";
 
 const UNITS: Unit[] = ["min/day", "h/day", "h/week", "h/month"];
 
@@ -72,6 +74,8 @@ export default function App() {
   const [respondents, setRespondents] = useState<LocalRespondent[]>([]);
   const [selectedUuid, setSelectedUuid] = useState<string | null>(null);
   const [view, setView] = useState<View>("list");
+  // View to return to from the version history (opened from the footer).
+  const [prevView, setPrevView] = useState<View>("list");
   const [search, setSearch] = useState("");
   const [bmrMethod, setBmrMethod] = useState<BmrMethod>("mifflin");
   const [previews, setPreviews] = useState<ImportPreview[]>([]);
@@ -327,6 +331,9 @@ export default function App() {
           <Conflicts lang={lang} conflicts={conflicts}
             onResolved={async () => { await reload(); }} />
         )}
+        {view === "versions" && (
+          <VersionHistory lang={lang} onBack={() => setView(prevView)} />
+        )}
         {view === "list" && (
           <section className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
@@ -448,7 +455,42 @@ export default function App() {
           </>
         )}
       </main>
+      <footer>
+        <span>
+          <strong>CalcRevolutions</strong> v{APP_VERSION} · {t(lang, "footerTagline")}
+        </span>
+        <button className="footer-link"
+          onClick={() => { if (view !== "versions") setPrevView(view); setView("versions"); }}>
+          {t(lang, "versionHistory")}
+        </button>
+      </footer>
     </>
+  );
+}
+
+function VersionHistory({ lang, onBack }: { lang: Language; onBack: () => void }) {
+  return (
+    <section className="card">
+      <button onClick={onBack}>{t(lang, "backGeneric")}</button>
+      <h2>{t(lang, "versionHistory")}</h2>
+      <p><small className="muted">{t(lang, "versionHistoryNote")}</small></p>
+      {CHANGELOG.map((entry) => (
+        <div key={entry.version} className="version-entry">
+          <h3>
+            v{entry.version}
+            <small className="muted"> · {entry.date}</small>
+            {entry.version === APP_VERSION && (
+              <span className="badge" style={{ marginLeft: 8 }}>
+                {t(lang, "currentVersion")}
+              </span>
+            )}
+          </h3>
+          <ul>
+            {entry.items[lang].map((item, i) => <li key={i}>{item}</li>)}
+          </ul>
+        </div>
+      ))}
+    </section>
   );
 }
 
