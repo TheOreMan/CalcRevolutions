@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzePeriod,
+  analyzeRange,
   bmr,
   dayTypeHours,
   entryHoursPerDayTypeDay,
@@ -9,6 +10,7 @@ import {
   validateRespondent,
 } from "../domain/calc";
 import {
+  duplicateDayType,
   emptyDayTypes,
   emptyPeriod,
   emptyRespondent,
@@ -208,5 +210,106 @@ describe("24h closure and validation", () => {
     r.periods = [p1, p2];
     const codes = validateRespondent(r).map((w) => w.code);
     expect(codes).toContain("period-out-of-order");
+  });
+});
+
+describe("period ordering validation", () => {
+  function datedPeriod(from: string, to: string) {
+    const p = emptyPeriod();
+    p.from = from; p.to = to;
+    p.weightKg = 70; p.heightCm = 170; p.selfEval = 5;
+    p.dayTypes = [];
+    return p;
+  }
+
+  it("out-of-order contiguous periods: only out-of-order, no false gap/overlap", () => {
+    // Like the legacy example: last two periods swapped in list order,
+    // dates join without gaps or overlaps when sorted.
+    const r = respondentWith();
+    r.periods = [
+      datedPeriod("2000-01-01", "2009-12-31"),
+      datedPeriod("2020-01-01", "2024-12-31"),
+      datedPeriod("2010-01-01", "2019-12-31"),
+    ];
+    const codes = validateRespondent(r).map((w) => w.code);
+    expect(codes).toContain("period-out-of-order");
+    expect(codes).not.toContain("period-gap");
+    expect(codes).not.toContain("period-overlap");
+  });
+
+  it("real gap and real overlap still warn after sorting", () => {
+    const r = respondentWith();
+    r.periods = [
+      datedPeriod("2010-01-01", "2010-12-31"),
+      datedPeriod("2000-01-01", "2000-12-31"), // gap 2001..2009
+      datedPeriod("2010-06-01", "2011-05-31"), // overlaps first
+    ];
+    const warnings = validateRespondent(r);
+    const gap = warnings.find((w) => w.code === "period-gap");
+    expect(gap).toBeDefined();
+    expect(Number(gap!.detail)).toBeGreaterThan(3000);
+    expect(warnings.map((w) => w.code)).toContain("period-overlap");
+  });
+});
+
+describe("analyzeRange (overall + interval)", () => {
+  function sleepPeriod(from: string, to: string, sleepH: number) {
+    const p = emptyPeriod();
+    p.from = from; p.to = to;
+    p.weightKg = 80; p.heightCm = 175;
+    p.dayTypes = [{
+      uuid: newUuid(), kind: "custom", name: "Visas dienas",
+      daysPerWeek: 7, weeksPerYear: 52.18,
+      entries: [entry({
+        categoryCode: "sleep", subcategoryCode: "sub_sleep_000",
+        value: sleepH, unit: "h/day",
+      })],
+    }];
+    return p;
+  }
+
+  it("overall weights periods by length", () => {
+    const r = respondentWith();
+    r.periods = [
+      sleepPeriod("2000-01-01", "2000-12-31", 8), // 366 days
+      sleepPeriod("2001-01-01", "2001-12-31", 6), // 365 days
+    ];
+    const a = analyzeRange(r, "mifflin");
+    expect(a.coveredDays).toBe(731);
+    expect(a.coveragePct).toBeCloseTo(100, 5);
+    const sleep = a.categories.find((c) => c.categoryCode === "sleep")!;
+    expect(sleep.hoursPerDay).toBeCloseTo((8 * 366 + 6 * 365) / 731, 4);
+    expect(a.total.kcalPerWeek).not.toBeNull();
+  });
+
+  it("interval divides by interval length and reports coverage, no NaN", () => {
+    const r = respondentWith();
+    r.periods = [sleepPeriod("2000-01-01", "2000-12-31", 8)];
+    const a = analyzeRange(r, "mifflin", "2000-01-01", "2001-12-31");
+    expect(a.totalDays).toBe(731);
+    expect(a.coveredDays).toBe(366);
+    expect(a.coveragePct).toBeCloseTo((366 / 731) * 100, 4);
+    const sleep = a.categories.find((c) => c.categoryCode === "sleep")!;
+    expect(sleep.hoursPerDay).toBeCloseTo((8 * 366) / 731, 4);
+    const empty = analyzeRange(r, "mifflin", "1990-01-01", "1990-12-31");
+    expect(empty.coveragePct).toBe(0);
+    expect(empty.total.hoursPerDay).toBe(0);
+    expect(Number.isNaN(empty.total.metPerWeek)).toBe(false);
+  });
+});
+
+describe("duplicateDayType", () => {
+  it("copies volume and entries with fresh uuids as a custom type", () => {
+    const dt = emptyDayTypes()[0];
+    dt.entries.push(entry({ value: 8, unit: "h/day" }));
+    const copy = duplicateDayType(dt, "Darba dienas", "kopija");
+    expect(copy.uuid).not.toBe(dt.uuid);
+    expect(copy.kind).toBe("custom");
+    expect(copy.name).toBe("Darba dienas (kopija)");
+    expect(copy.daysPerWeek).toBe(dt.daysPerWeek);
+    expect(copy.weeksPerYear).toBe(dt.weeksPerYear);
+    expect(copy.entries).toHaveLength(1);
+    expect(copy.entries[0].uuid).not.toBe(dt.entries[0].uuid);
+    expect(copy.entries[0].value).toBe(8);
   });
 });
