@@ -46,14 +46,15 @@ export function inclusiveDays(from: string, to: string): number {
   return diff > 0 ? diff : 0;
 }
 
+/**
+ * Continuous age in years (fractional), matching the old tool's convention
+ * so BMR/kcal stay comparable with legacy results. Edgars, 2026-12-28.
+ */
 export function ageAt(birthDate: string, onDate: string): number | null {
   const b = parseIsoDate(birthDate);
   const o = parseIsoDate(onDate);
   if (!b || !o) return null;
-  let age = o.getUTCFullYear() - b.getUTCFullYear();
-  const monthDiff = o.getUTCMonth() - b.getUTCMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && o.getUTCDate() < b.getUTCDate())) age--;
-  return age;
+  return (o.getTime() - b.getTime()) / (365.25 * 86_400_000);
 }
 
 function midpointDate(from: string, to: string): string {
