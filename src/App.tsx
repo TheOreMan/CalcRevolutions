@@ -15,6 +15,8 @@ import {
   entryMet,
   inclusiveDays,
   parseDecimal,
+  periodsOutOfOrder,
+  sortPeriods,
   validateRespondent,
   type CategoryTotals,
 } from "./domain/calc";
@@ -37,6 +39,23 @@ import {
 type View = "list" | "editor" | "analysis" | "import" | "conflicts";
 
 const UNITS: Unit[] = ["min/day", "h/day", "h/week", "h/month"];
+
+const LAST_SYNC_KEY = "calcrevolutions.lastSyncAt";
+
+function storedLastSync(): string {
+  try {
+    return localStorage.getItem(LAST_SYNC_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function formatSurveyDate(lang: Language, iso: string): string {
+  if (!iso) return "—";
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(lang === "lv" ? "lv-LV" : "en-GB");
+}
 
 function cloneWithNewUuids(period: Period): Period {
   const copy: Period = JSON.parse(JSON.stringify(period));
@@ -63,7 +82,9 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [syncing, setSyncing] = useState(false);
-  const [lastSync, setLastSync] = useState<string>("");
+  // ISO timestamp of the last successful sync, persisted across reloads
+  // so it does not reset to "never" on every page load.
+  const [lastSync, setLastSync] = useState<string>(storedLastSync);
   const [syncErrors, setSyncErrors] = useState<string[]>([]);
   const [online, setOnline] = useState(navigator.onLine);
   const roleRef = useRef<Role | null>(null);
@@ -78,11 +99,31 @@ export default function App() {
 
   const doSync = useCallback(async () => {
     if (!supabase || syncing) return;
+    if (!navigator.onLine) {
+      // Known offline: do not even try; the online event retries.
+      setOnline(false);
+      return;
+    }
     setSyncing(true);
     try {
       const report = await syncNow(roleRef.current === "admin" || roleRef.current === "interviewer");
-      setLastSync(new Date(report.at).toLocaleTimeString());
-      setSyncErrors(report.errors);
+      if (report.offline) {
+        // Network unreachable despite navigator.onLine: calm offline
+        // state, not a red error. Changes simply wait.
+        setOnline(false);
+        setSyncErrors([]);
+      } else {
+        setOnline(true);
+        setSyncErrors(report.errors);
+        if (report.errors.length === 0) {
+          setLastSync(report.at);
+          try {
+            localStorage.setItem(LAST_SYNC_KEY, report.at);
+          } catch {
+            // storage unavailable; timestamp still shows for this session
+          }
+        }
+      }
       await reload();
     } finally {
       setSyncing(false);
@@ -220,7 +261,9 @@ export default function App() {
         </div>
         <div className="row">
           {savedAt && <small>{t(lang, "autosaved")} {savedAt}</small>}
-          <span className="badge">{online ? t(lang, "online") : t(lang, "offline")}</span>
+          <span className={`badge ${online ? "badge-online" : "badge-offline"}`}>
+            {online ? t(lang, "online") : t(lang, "offline")}
+          </span>
           {supabaseConfigured && userEmail && (
             <>
               <small>
@@ -230,7 +273,10 @@ export default function App() {
               <button onClick={() => void doSync()} disabled={syncing || !online}>
                 {syncing ? t(lang, "syncing") : t(lang, "syncNow")}
               </button>
-              <small>{t(lang, "lastSync")}: {lastSync || t(lang, "never")}</small>
+              <small>
+                {t(lang, "lastSync")}:{" "}
+                {lastSync ? new Date(lastSync).toLocaleString() : t(lang, "never")}
+              </small>
               <button onClick={() => void logout()}>{t(lang, "logout")}</button>
             </>
           )}
@@ -261,6 +307,13 @@ export default function App() {
         {syncErrors.length > 0 && (
           <section className="card closure-bad">
             {t(lang, "syncErrors")}: {syncErrors.join("; ")}
+          </section>
+        )}
+        {!online && supabaseConfigured && userEmail && (
+          <section className="card warn">
+            {visible.some((r) => r.dirty)
+              ? t(lang, "offlineWaiting")
+              : t(lang, "offlineLocal")}
           </section>
         )}
         {conflicts.length > 0 && view !== "conflicts" && (
@@ -298,6 +351,7 @@ export default function App() {
               <thead>
                 <tr>
                   <th>ID</th><th>{t(lang, "status")}</th>
+                  <th>{t(lang, "surveyDate")}</th>
                   <th>{t(lang, "periods")}</th><th>{t(lang, "completeness")}</th>
                   <th>{t(lang, "warnings")}</th><th>{t(lang, "sync")}</th><th></th>
                 </tr>
@@ -307,6 +361,7 @@ export default function App() {
                   <tr key={r.uuid}>
                     <td>{r.id || "—"}</td>
                     <td><span className="badge">{t(lang, r.status)}</span></td>
+                    <td>{formatSurveyDate(lang, r.surveyDate)}</td>
                     <td>{r.periods.length}</td>
                     <td>{Math.round(completeness(r) * 100)}%</td>
                     <td className="warn">{validateRespondent(r).length}</td>
@@ -397,10 +452,13 @@ export default function App() {
   );
 }
 
+function dayTypeDefaultName(lang: Language, dayType: DayType): string {
+  return t(lang, dayType.kind === "vacation" ? "vacation" : dayType.kind);
+}
+
+/** Display name: the user's own name when set, else the translated default. */
 function dayTypeTitle(lang: Language, dayType: DayType): string {
-  return dayType.kind === "custom"
-    ? dayType.name || t(lang, "custom")
-    : t(lang, dayType.kind === "vacation" ? "vacation" : dayType.kind);
+  return dayType.name.trim() || dayTypeDefaultName(lang, dayType);
 }
 
 function Editor({
@@ -462,6 +520,11 @@ function Editor({
                 </li>
               ))}
             </ul>
+            {periodsOutOfOrder(respondent.periods) && (
+              <button onClick={() => update((r) => { r.periods = sortPeriods(r.periods); })}>
+                {t(lang, "sortPeriods")}
+              </button>
+            )}
           </>
         )}
       </section>
@@ -616,12 +679,10 @@ function DayTypeEditor({
       {open && (
       <>
       <div className="row">
-        {dayType.kind === "custom" && (
-          <label>{t(lang, "periodName")}
-            <input value={dayType.name}
-              onChange={(e) => update((dt) => { dt.name = e.target.value; })} />
-          </label>
-        )}
+        <label>{t(lang, "dayTypeName")}
+          <input value={dayType.name} placeholder={dayTypeDefaultName(lang, dayType)}
+            onChange={(e) => update((dt) => { dt.name = e.target.value; })} />
+        </label>
         <label>{t(lang, "daysPerWeek")}
           <input inputMode="decimal" defaultValue={dayType.daysPerWeek}
             key={`d-${dayType.uuid}-${dayType.daysPerWeek}`}

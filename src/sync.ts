@@ -160,6 +160,30 @@ export interface SyncReport {
   conflicts: number;
   errors: string[];
   at: string;
+  /** True when sync could not reach the server (no internet). This is
+   * a calm offline state, not an error: local work simply waits. */
+  offline: boolean;
+}
+
+/**
+ * Is this failure just "no network"? Browsers report it as a TypeError
+ * ("Failed to fetch" in Chrome, "NetworkError…" in Firefox,
+ * "Load failed" in Safari); supabase-js surfaces it in error.message.
+ * Pure function, unit-tested.
+ */
+export function isNetworkError(err: unknown): boolean {
+  const message =
+    err instanceof Error ? err.message
+    : typeof err === "string" ? err
+    : (err as { message?: unknown } | null)?.message;
+  if (typeof message !== "string") return false;
+  return /failed to fetch|networkerror|network request failed|load failed|fetch failed|err_internet_disconnected|err_network/i.test(
+    message,
+  );
+}
+
+function emptyReport(): SyncReport {
+  return { pulled: 0, pushed: 0, conflicts: 0, errors: [], at: "", offline: false };
 }
 
 async function pullAll(report: SyncReport): Promise<void> {
@@ -168,7 +192,8 @@ async function pullAll(report: SyncReport): Promise<void> {
     .from("respondents")
     .select("id, pseudonym, data, revision, updated_at, deleted_at");
   if (error) {
-    report.errors.push(`pull: ${error.message}`);
+    if (isNetworkError(error)) report.offline = true;
+    else report.errors.push(`pull: ${error.message}`);
     return;
   }
   for (const row of (data ?? []) as ServerRow[]) {
@@ -197,7 +222,8 @@ async function pushOne(r: LocalRespondent, report: SyncReport): Promise<void> {
     p_deleted: r.deletedAt !== null,
   });
   if (error) {
-    report.errors.push(`push ${r.id || r.uuid}: ${error.message}`);
+    if (isNetworkError(error)) report.offline = true;
+    else report.errors.push(`push ${r.id || r.uuid}: ${error.message}`);
     return;
   }
   const row = Array.isArray(data) ? data[0] : data;
@@ -245,15 +271,25 @@ async function pushOne(r: LocalRespondent, report: SyncReport): Promise<void> {
  * Researcher role is read-only: pass canWrite=false to only pull.
  */
 export async function syncNow(canWrite: boolean): Promise<SyncReport> {
-  const report: SyncReport = { pulled: 0, pushed: 0, conflicts: 0, errors: [], at: new Date().toISOString() };
+  const report: SyncReport = { ...emptyReport(), at: new Date().toISOString() };
   if (!supabase) {
     report.errors.push("supabase-not-configured");
     return report;
   }
-  await pullAll(report);
-  if (canWrite) {
-    const dirty = (await db.respondents.toArray()).filter((r) => r.dirty && !r.conflict);
-    for (const r of dirty) await pushOne(r, report);
+  try {
+    await pullAll(report);
+    if (canWrite && !report.offline) {
+      const dirty = (await db.respondents.toArray()).filter((r) => r.dirty && !r.conflict);
+      for (const r of dirty) {
+        await pushOne(r, report);
+        if (report.offline) break; // network went away mid-sync; rest waits
+      }
+    }
+  } catch (err) {
+    // supabase-js usually returns errors, but a raw fetch rejection can
+    // still escape; classify it the same way.
+    if (isNetworkError(err)) report.offline = true;
+    else report.errors.push(err instanceof Error ? err.message : String(err));
   }
   report.at = new Date().toISOString();
   return report;
@@ -306,8 +342,9 @@ export async function resolveConflict(
     conflict: null,
   };
   await db.respondents.put(record);
-  const report: SyncReport = { pulled: 0, pushed: 0, conflicts: 0, errors: [], at: "" };
+  const report: SyncReport = emptyReport();
   await pushOne(record, report);
+  if (report.offline) return { ok: false, error: "offline", merge };
   if (report.errors.length > 0) return { ok: false, error: report.errors.join("; "), merge };
   if (report.conflicts > 0) return { ok: false, error: "conflict-again", merge };
   return { ok: true, merge };

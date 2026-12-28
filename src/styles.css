@@ -30,3 +30,7 @@ button.toggle { border: 0; background: transparent; padding: 4px 0; text-align: 
 .category-header { background: #eef2f9; border-radius: 6px; padding: 4px 8px; }
 .warn-badge { background: #fdeeda; color: #8a5a00; margin-left: 8px; }
 header .badge { background: #fff; color: #20304d; }
+.badge-online { background: #d9f2e3; color: #0d5c33; }
+.badge-offline { background: #fdeeda; color: #8a5a00; }
+header .badge-online { background: #1e7a46; color: #fff; }
+header .badge-offline { background: #e8a13a; color: #3a2400; }
