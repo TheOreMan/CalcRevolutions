@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideRoleChange, type UserProfile } from "../domain/users";
+import { cleanDisplayName, decideRoleChange, isDisplayNameMissing, profileLabel, type UserProfile } from "../domain/users";
 
 const admin: UserProfile = { id: "a1", email: "a@example.lv", role: "admin" };
 const admin2: UserProfile = { id: "a2", email: "b@example.lv", role: "admin" };
@@ -39,5 +39,25 @@ describe("decideRoleChange", () => {
       .toEqual({ allowed: false, reason: "no-change" });
     expect(decideRoleChange([admin], "a1", "nope", "admin"))
       .toEqual({ allowed: false, reason: "unknown-user" });
+  });
+});
+
+describe("display name helpers", () => {
+  it("cleans whitespace and empties", () => {
+    expect(cleanDisplayName("  Anna   Bērziņa ")).toBe("Anna Bērziņa");
+    expect(cleanDisplayName("   ")).toBeNull();
+    expect(cleanDisplayName(null)).toBeNull();
+    expect(cleanDisplayName(undefined)).toBeNull();
+  });
+  it("label prefers name, falls back to email", () => {
+    expect(profileLabel({ display_name: "Anna Bērziņa", email: "a@x.lv" })).toBe("Anna Bērziņa");
+    expect(profileLabel({ display_name: null, email: "a@x.lv" })).toBe("a@x.lv");
+    expect(profileLabel({ email: "a@x.lv" })).toBe("a@x.lv");
+  });
+  it("detects missing-migration errors only", () => {
+    expect(isDisplayNameMissing({ message: "column profiles.display_name does not exist" })).toBe(true);
+    expect(isDisplayNameMissing({ message: "Could not find the function public.set_display_name" })).toBe(true);
+    expect(isDisplayNameMissing({ message: "permission denied" })).toBe(false);
+    expect(isDisplayNameMissing(null)).toBe(false);
   });
 });
