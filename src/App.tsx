@@ -26,7 +26,7 @@ import { APP_VERSION } from "./domain/version";
 import { CHANGELOG } from "./domain/changelog";
 import { HELP } from "./domain/help";
 import { parseLegacyWorkbook, type ImportPreview } from "./domain/legacyExcel";
-import { decideRoleChange, type UserProfile } from "./domain/users";
+import { cleanDisplayName, decideRoleChange, isDisplayNameMissing, profileLabel, type UserProfile } from "./domain/users";
 import {
   duplicateDayType,
   emptyPeriod,
@@ -86,6 +86,10 @@ export default function App() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
+  const [displayName, setDisplayName] = useState<string | null>(null);
+  // False until migration 0002 has been run (display_name column missing);
+  // the app must keep working normally in that state.
+  const [nameAvailable, setNameAvailable] = useState(true);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -158,10 +162,22 @@ export default function App() {
     const applySession = async (email: string | null, uid: string | null) => {
       setUserEmail(email);
       setUserId(uid);
-      if (!uid) { setRole(null); return; }
+      if (!uid) { setRole(null); setDisplayName(null); return; }
       const userId = uid;
-      const { data } = await client.from("profiles").select("role").eq("id", userId).single();
-      setRole((data?.role as Role) ?? "interviewer");
+      const { data, error } = await client.from("profiles")
+        .select("role,display_name").eq("id", userId).single();
+      if (error && isDisplayNameMissing(error)) {
+        // Migration 0002 not run yet: fall back to role only.
+        setNameAvailable(false);
+        const { data: fallback } = await client.from("profiles")
+          .select("role").eq("id", userId).single();
+        setRole((fallback?.role as Role) ?? "interviewer");
+        setDisplayName(null);
+      } else {
+        setNameAvailable(true);
+        setRole((data?.role as Role) ?? "interviewer");
+        setDisplayName(cleanDisplayName(data?.display_name as string | null));
+      }
       void doSync();
     };
     void client.auth.getSession().then(({ data }) =>
@@ -364,7 +380,7 @@ export default function App() {
           {supabaseConfigured && userEmail && (
             <>
               <small>
-                {t(lang, "loggedInAs")} {userEmail}
+                {t(lang, "loggedInAs")} {displayName ? `${displayName} (${userEmail})` : userEmail}
                 {role && <> · {t(lang, `role_${role}`)}</>}
               </small>
               <button onClick={() => void doSync()} disabled={syncing || !online}>
@@ -461,6 +477,8 @@ export default function App() {
         )}
         {view === "account" && (userEmail || recovery) && (
           <Account lang={lang} email={userEmail} recovery={recovery}
+            displayName={displayName} nameAvailable={nameAvailable} online={online}
+            onNameSaved={setDisplayName}
             onPasswordSet={() => { setRecovery(false); setView("list"); }} />
         )}
         {view === "list" && (
@@ -660,16 +678,27 @@ function UserAdmin({
   const load = useCallback(async () => {
     if (!supabase) { setLoading(false); return; }
     setLoading(true);
-    const { data, error: err } = await supabase
+    let data: UserProfile[] | null = null;
+    let err: { message: string } | null = null;
+    ({ data, error: err } = await supabase
       .from("profiles")
-      .select("id,email,role,created_at")
-      .order("email");
+      .select("id,email,display_name,role,created_at")
+      .order("email") as { data: UserProfile[] | null; error: { message: string } | null });
+    if (err && isDisplayNameMissing(err)) {
+      // Migration 0002 not run yet: list still works, names just absent.
+      ({ data, error: err } = await supabase
+        .from("profiles")
+        .select("id,email,role,created_at")
+        .order("email") as { data: UserProfile[] | null; error: { message: string } | null });
+    }
     setLoading(false);
     if (err) {
       setError(`${t(lang, "usersLoadFailed")}: ${err.message}`);
     } else {
       setError("");
-      setProfiles((data ?? []) as UserProfile[]);
+      const rows = data ?? [];
+      rows.sort((a, b) => profileLabel(a).localeCompare(profileLabel(b), lang));
+      setProfiles(rows);
     }
   }, [lang]);
 
@@ -696,7 +725,7 @@ function UserAdmin({
       await load();
       return;
     }
-    setNotice(`${t(lang, "roleChanged")}: ${target.email} → ${t(lang, `role_${newRole}_short`)}`);
+    setNotice(`${t(lang, "roleChanged")}: ${profileLabel(target)} → ${t(lang, `role_${newRole}_short`)}`);
     await load();
     if (target.id === currentUserId) onOwnRoleChanged(newRole);
   };
@@ -728,7 +757,14 @@ function UserAdmin({
             {profiles.map((p) => (
               <tr key={p.id}>
                 <td>
-                  {p.email}
+                  {cleanDisplayName(p.display_name) ? (
+                    <>
+                      {cleanDisplayName(p.display_name)}
+                      <br /><small className="muted">{p.email}</small>
+                    </>
+                  ) : (
+                    p.email
+                  )}
                   {p.id === currentUserId && (
                     <span className="badge" style={{ marginLeft: 8 }}>{t(lang, "you")}</span>
                   )}
@@ -756,13 +792,41 @@ function UserAdmin({
 }
 
 function Account({
-  lang, email, recovery, onPasswordSet,
+  lang, email, recovery, displayName, nameAvailable, online, onNameSaved, onPasswordSet,
 }: {
   lang: Language;
   email: string | null;
   recovery: boolean;
+  displayName: string | null;
+  nameAvailable: boolean;
+  online: boolean;
+  onNameSaved: (name: string | null) => void;
   onPasswordSet: () => void;
 }) {
+  const [name, setName] = useState(displayName ?? "");
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameError, setNameError] = useState("");
+  const [nameNotice, setNameNotice] = useState("");
+  useEffect(() => { setName(displayName ?? ""); }, [displayName]);
+
+  const saveName = async () => {
+    if (!supabase) return;
+    setNameError("");
+    setNameNotice("");
+    setNameBusy(true);
+    const cleaned = cleanDisplayName(name);
+    const { error: err } = await supabase.rpc("set_display_name", { p_name: cleaned });
+    setNameBusy(false);
+    if (err) {
+      setNameError(isDisplayNameMissing(err)
+        ? t(lang, "nameNotAvailable")
+        : `${t(lang, "nameSaveFailed")}: ${err.message}`);
+      return;
+    }
+    setName(cleaned ?? "");
+    onNameSaved(cleaned);
+    setNameNotice(t(lang, "nameSaved"));
+  };
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [error, setError] = useState("");
@@ -792,6 +856,27 @@ function Account({
     <section className="card">
       <h2>{recovery ? t(lang, "setNewPassword") : t(lang, "myAccount")}</h2>
       {email && <p><small className="muted">{t(lang, "loggedInAs")} {email}</small></p>}
+      {!recovery && (
+        <>
+          <h3>{t(lang, "displayName")}</h3>
+          <p><small className="muted">{t(lang, "displayNameHint")}</small></p>
+          {!nameAvailable && <p className="warn">{t(lang, "nameNotAvailable")}</p>}
+          {nameError && <p className="closure-bad">{nameError}</p>}
+          {nameNotice && <p>{nameNotice}</p>}
+          <div className="row">
+            <input type="text" autoComplete="name" maxLength={100}
+              placeholder={t(lang, "displayNamePlaceholder")} value={name}
+              disabled={!nameAvailable || !online}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void saveName(); }} />
+            <button className="primary" disabled={nameBusy || !nameAvailable || !online}
+              onClick={() => void saveName()}>
+              {t(lang, "saveName")}
+            </button>
+          </div>
+          <h3>{t(lang, "changePassword")}</h3>
+        </>
+      )}
       <p><small className="muted">
         {recovery ? t(lang, "recoveryHint") : t(lang, "changePasswordHint")}
       </small></p>
