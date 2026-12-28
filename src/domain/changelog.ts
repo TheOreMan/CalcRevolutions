@@ -1,0 +1,118 @@
+import type { Language } from "./types";
+
+// Embedded copy of CHANGELOG.md (repo root) so the version history works
+// offline and without fetching. CHANGELOG.md is the source of truth;
+// src/__tests__/changelog.test.ts checks that the versions and dates here
+// match its headings and that the newest entry equals APP_VERSION.
+// Newest first. When releasing: add the entry here (lv + en), in
+// CHANGELOG.md, and bump package.json + src/domain/version.ts together.
+export interface ChangelogEntry {
+  version: string;
+  date: string; // YYYY-MM-DD
+  items: Record<Language, string[]>;
+}
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.4.0",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Pievienota kājene ar lietotnes nosaukumu un versijas numuru.",
+        "Versiju vēsture pieejama visiem lietotājiem (arī bez pieteikšanās), ar pašreizējās versijas atzīmi.",
+        "Atgriešanās pie iepriekšējās versijas notiek, to atkārtoti publicējot (jautāt administratoram); datubāzes dati netiek atgriezti.",
+      ],
+      en: [
+        "Added a footer with the app name and version number.",
+        "Version history is available to every user (also without logging in), with the current version marked.",
+        "Returning to a previous version is done by redeploying it (ask the administrator); database data is not rolled back.",
+      ],
+    },
+  },
+  {
+    version: "0.3.1",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Izlabota drukas kļūda statusā: \"melnsraksts\" → \"melnraksts\".",
+        "Poga periodu pārkārtošanai hronoloģiskā secībā pie brīdinājuma par nepareizu periodu secību.",
+        "Respondentu tabulā pievienota kolonna \"Aptaujas datums\".",
+        "Visu dienas tipu nosaukumus var mainīt, arī dublētajam uzreiz pēc dublēšanas.",
+        "Bezsaistes statusa labojumi: statuss vairs nerāda \"tiešsaiste\" bez interneta, pēdējās sinhronizācijas laiks saglabājas starp sesijām, bezsaistē nerādās sarkana sinhronizācijas kļūda.",
+      ],
+      en: [
+        "Fixed a typo in the status label (\"melnsraksts\" → \"melnraksts\", draft).",
+        "Button to reorder periods chronologically, next to the out-of-order warning.",
+        "Added a \"Survey date\" column to the respondent table.",
+        "Every day type can be renamed, including a duplicated one right after duplicating.",
+        "Offline status fixes: no longer shows \"online\" without internet, last-sync time persists across sessions, no red sync error while offline.",
+      ],
+    },
+  },
+  {
+    version: "0.3.0",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Periodi un dienas tipi ir kolapsējami, ar kopsavilkuma rindu.",
+        "Kategorijas rādās kā virsraksti ar starpsummām, apakškategorijas zem tām; ievada tikai apakškategoriju laikus.",
+        "Dienas tipu var dublēt (piemēram, divu veidu darba dienām vienā periodā).",
+        "Analīze pieejama tieši no respondentu saraksta; pievienota kopējā analīze pa visiem periodiem un intervāla analīze ar pārklājuma procentu.",
+        "PWA bezsaistes režīms: pēc pirmās ielādes ar internetu lietotne atveras un strādā arī bezsaistē, to var instalēt kā lietotni.",
+        "BMR aprēķinā vecums ir nepārtraukts kā vecajā rīkā, lai kcal būtu salīdzināmi ar vecajiem datiem.",
+        "Validācijas labojumi: caurumi un pārklāšanās tiek pārbaudīti hronoloģiskā secībā, viltus brīdinājumu vairs nav.",
+        "\"Nenoteikti\" atzīme pārsaukta par \"Aptuveni\" ar paskaidrojumu.",
+        "Noņemta perioda \"Tips\" izvēlne; perioda nosaukums ir brīvs teksts.",
+        "Salabots tiešsaistes statusa kontrasts galvenes joslā.",
+      ],
+      en: [
+        "Periods and day types are collapsible, with a summary line.",
+        "Categories appear as headings with subtotals, subcategories below them; only subcategory times are entered.",
+        "Day types can be duplicated (e.g. two kinds of workdays in one period).",
+        "Analysis is reachable directly from the respondent list; added overall analysis across all periods and interval analysis with coverage percentage.",
+        "PWA offline mode: after the first load with internet the app opens and works offline too, and can be installed as an app.",
+        "BMR uses continuous age like the old tool, so kcal stay comparable with legacy data.",
+        "Validation fixes: gaps and overlaps are checked in chronological order, no more false warnings.",
+        "The \"uncertain\" mark renamed to \"Approximate\" with an explanation.",
+        "Removed the period \"Type\" dropdown; the period name is free text.",
+        "Fixed the online-status contrast in the header bar.",
+      ],
+    },
+  },
+  {
+    version: "0.2.0",
+    date: "2026-12-27",
+    items: {
+      lv: [
+        "Supabase konti un lomas: administrators, intervētājs (redz un rediģē visus respondentus), pētnieks (tikai skatīšana).",
+        "Sinhronizācija ar centrālo datubāzi Frankfurtē; bezsaistē darbs turpinās lokāli un sinhronizējas, kad internets atgriežas.",
+        "Konfliktu risināšana, ja vienu respondentu maina divās vietās: mana versija / servera versija / periodu apvienošana, nekas netiek klusi pārrakstīts.",
+        "Ikdienas datubāzes veselības pārbaude un nedēļas dublējums GitHub Actions.",
+      ],
+      en: [
+        "Supabase accounts and roles: admin, interviewer (sees and edits all respondents), researcher (view only).",
+        "Sync with the central database in Frankfurt; offline work continues locally and syncs when the internet returns.",
+        "Conflict resolution when one respondent is edited in two places: my version / server version / merge periods, nothing is silently overwritten.",
+        "Daily database health check and weekly backup in GitHub Actions.",
+      ],
+    },
+  },
+  {
+    version: "0.1.0",
+    date: "2026-12-27",
+    items: {
+      lv: [
+        "Pirmais prototips: respondentu saraksts, periodi, dienas tipi, aktivitāšu ievade ar MET vērtībām, automātiskā saglabāšana pārlūkā.",
+        "Aprēķinu modulis ar testiem: perioda dienas no datumiem, pareizs pielāgoto dienas tipu apjoms, Mifflin-St Jeor pēc noklusējuma un Harris-Benedict ar izlabotu konstanti, 24 h noslēguma indikators, brīdinājumu panelis.",
+        "Veco Excel failu imports ar priekšskatījumu un validācijas ziņojumu.",
+        "Latviešu un angļu valoda ar pārslēgšanu; 7 kategorijas un 121 apakškategorija ar MET vērtībām no vecā rīka.",
+      ],
+      en: [
+        "First prototype: respondent list, periods, day types, activity entry with MET values, autosave in the browser.",
+        "Tested calculation module: period days from dates, correct custom day-type volumes, Mifflin-St Jeor by default and Harris-Benedict with the corrected constant, 24 h closure indicator, warnings panel.",
+        "Legacy Excel import with preview and validation report.",
+        "Latvian and English with switching; 7 categories and 121 subcategories with MET values from the old tool.",
+      ],
+    },
+  },
+];
