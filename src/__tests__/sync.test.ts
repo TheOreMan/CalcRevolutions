@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decidePull, mergeRespondents, syncStatusOf, toServerData, type LocalRespondent, type ServerRow } from "../sync";
+import { decidePull, isNetworkError, mergeRespondents, syncStatusOf, toServerData, type LocalRespondent, type ServerRow } from "../sync";
 import { emptyPeriod, emptyRespondent, type Respondent } from "../domain/types";
 
 function local(over: Partial<LocalRespondent> = {}): LocalRespondent {
@@ -122,5 +122,22 @@ describe("sync helpers", () => {
       conflict: { serverData: emptyRespondent(), serverRevision: 4, serverUpdatedAt: null, serverDeleted: false },
     });
     expect(syncStatusOf(conflicted, true)).toBe("conflict");
+  });
+});
+
+describe("isNetworkError", () => {
+  it("recognises browser network failures", () => {
+    expect(isNetworkError(new TypeError("Failed to fetch"))).toBe(true);
+    expect(isNetworkError({ message: "TypeError: Failed to fetch" })).toBe(true);
+    expect(isNetworkError("NetworkError when attempting to fetch resource.")).toBe(true);
+    expect(isNetworkError(new TypeError("Load failed"))).toBe(true);
+  });
+
+  it("does not classify server/auth errors as offline", () => {
+    expect(isNetworkError({ message: "JWT expired" })).toBe(false);
+    expect(isNetworkError({ message: "permission denied for table respondents" })).toBe(false);
+    expect(isNetworkError(null)).toBe(false);
+    expect(isNetworkError(undefined)).toBe(false);
+    expect(isNetworkError({})).toBe(false);
   });
 });

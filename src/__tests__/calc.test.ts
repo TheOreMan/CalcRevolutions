@@ -7,6 +7,8 @@ import {
   entryHoursPerDayTypeDay,
   inclusiveDays,
   parseDecimal,
+  periodsOutOfOrder,
+  sortPeriods,
   validateRespondent,
 } from "../domain/calc";
 import {
@@ -311,5 +313,42 @@ describe("duplicateDayType", () => {
     expect(copy.entries).toHaveLength(1);
     expect(copy.entries[0].uuid).not.toBe(dt.entries[0].uuid);
     expect(copy.entries[0].value).toBe(8);
+  });
+});
+
+describe("sortPeriods / periodsOutOfOrder", () => {
+  const period = (name: string, from: string, to = "") => ({
+    ...emptyPeriod(), name, from, to: to || from,
+  });
+
+  it("sorts by start date, stable, undated last", () => {
+    const a = period("a", "2000-01-01");
+    const b = period("b", "1990-01-01");
+    const c = period("c", "2000-01-01"); // same start as a: keeps order
+    const undated1 = { ...emptyPeriod(), name: "u1", from: "", to: "" };
+    const undated2 = { ...emptyPeriod(), name: "u2", from: "", to: "" };
+    const sorted = sortPeriods([a, undated1, b, c, undated2]);
+    expect(sorted.map((p) => p.name)).toEqual(["b", "a", "c", "u1", "u2"]);
+  });
+
+  it("detects out-of-order dated periods only", () => {
+    const a = period("a", "2000-01-01", "2000-12-31");
+    const b = period("b", "1990-01-01", "1999-12-31");
+    const undated = { ...emptyPeriod(), name: "u", from: "", to: "" };
+    expect(periodsOutOfOrder([a, b])).toBe(true);
+    expect(periodsOutOfOrder([b, a])).toBe(false);
+    expect(periodsOutOfOrder([b, undated, a])).toBe(false);
+    expect(periodsOutOfOrder([])).toBe(false);
+  });
+
+  it("sorting removes the out-of-order warning", () => {
+    const r = respondentWith();
+    const late = { ...emptyPeriod(), name: "late", from: "2000-01-01", to: "2000-12-31", weightKg: 80, heightCm: 175, selfEval: 5 };
+    const early = { ...emptyPeriod(), name: "early", from: "1999-01-01", to: "1999-12-31", weightKg: 80, heightCm: 175, selfEval: 5 };
+    r.periods = [late, early];
+    expect(validateRespondent(r).some((w) => w.code === "period-out-of-order")).toBe(true);
+    r.periods = sortPeriods(r.periods);
+    expect(r.periods.map((p) => p.name)).toEqual(["early", "late"]);
+    expect(validateRespondent(r).some((w) => w.code === "period-out-of-order")).toBe(false);
   });
 });
