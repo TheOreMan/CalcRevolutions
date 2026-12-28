@@ -1,0 +1,71 @@
+# CalcRevolutions — versiju vēsture
+
+Šis fails ir versiju vēstures avots. Katra jauna versija tiek pierakstīta
+šeit augšā, un vienlaikus tiek atjaunināta versija `package.json`,
+`src/domain/version.ts` un `src/domain/changelog.ts` (testi pārbauda, ka
+tie sakrīt). Versiju vēsture lietotnē redzama visiem lietotājiem kājenē.
+
+## [0.4.0] — 2026-12-28
+
+- Pievienota kājene ar lietotnes nosaukumu un versijas numuru.
+- Versiju vēsture pieejama visiem lietotājiem (arī bez pieteikšanās),
+  ar pašreizējās versijas atzīmi.
+- Atgriešanās pie iepriekšējās versijas notiek, to atkārtoti publicējot
+  (jautāt administratoram); datubāzes dati netiek atgriezti.
+
+## [0.3.1] — 2026-12-28
+
+- Izlabota drukas kļūda statusā: "melnsraksts" → "melnraksts".
+- Poga periodu pārkārtošanai hronoloģiskā secībā pie brīdinājuma par
+  nepareizu periodu secību.
+- Respondentu tabulā pievienota kolonna "Aptaujas datums".
+- Visu dienas tipu nosaukumus var mainīt, arī dublētajam uzreiz pēc
+  dublēšanas.
+- Bezsaistes statusa labojumi: statuss vairs nerāda "tiešsaiste" bez
+  interneta, pēdējās sinhronizācijas laiks saglabājas starp sesijām,
+  bezsaistē nerādās sarkana sinhronizācijas kļūda.
+
+## [0.3.0] — 2026-12-28
+
+- Periodi un dienas tipi ir kolapsējami, ar kopsavilkuma rindu.
+- Kategorijas rādās kā virsraksti ar starpsummām, apakškategorijas zem
+  tām; ievada tikai apakškategoriju laikus.
+- Dienas tipu var dublēt (piemēram, divu veidu darba dienām vienā
+  periodā).
+- Analīze pieejama tieši no respondentu saraksta; pievienota kopējā
+  analīze pa visiem periodiem un intervāla analīze ar pārklājuma
+  procentu.
+- PWA bezsaistes režīms: pēc pirmās ielādes ar internetu lietotne
+  atveras un strādā arī bezsaistē, to var instalēt kā lietotni.
+- BMR aprēķinā vecums ir nepārtraukts kā vecajā rīkā, lai kcal būtu
+  salīdzināmi ar vecajiem datiem.
+- Validācijas labojumi: caurumi un pārklāšanās tiek pārbaudīti
+  hronoloģiskā secībā, viltus brīdinājumu vairs nav.
+- "Nenoteikti" atzīme pārsaukta par "Aptuveni" ar paskaidrojumu.
+- Noņemta perioda "Tips" izvēlne; perioda nosaukums ir brīvs teksts.
+- Salabots tiešsaistes statusa kontrasts galvenes joslā.
+
+## [0.2.0] — 2026-12-27
+
+- Supabase konti un lomas: administrators, intervētājs (redz un
+  rediģē visus respondentus), pētnieks (tikai skatīšana).
+- Sinhronizācija ar centrālo datubāzi Frankfurtē; bezsaistē darbs
+  turpinās lokāli un sinhronizējas, kad internets atgriežas.
+- Konfliktu risināšana, ja vienu respondentu maina divās vietās:
+  mana versija / servera versija / periodu apvienošana, nekas netiek
+  klusi pārrakstīts.
+- Ikdienas datubāzes veselības pārbaude un nedēļas dublējums GitHub
+  Actions.
+
+## [0.1.0] — 2026-12-27
+
+- Pirmais prototips: respondentu saraksts, periodi, dienas tipi,
+  aktivitāšu ievade ar MET vērtībām, automātiskā saglabāšana pārlūkā.
+- Aprēķinu modulis ar testiem: perioda dienas no datumiem, pareizs
+  pielāgoto dienas tipu apjoms, Mifflin-St Jeor pēc noklusējuma un
+  Harris-Benedict ar izlabotu konstanti, 24 h noslēguma indikators,
+  brīdinājumu panelis.
+- Veco Excel failu imports ar priekšskatījumu un validācijas
+  ziņojumu.
+- Latviešu un angļu valoda ar pārslēgšanu; 7 kategorijas un 121
+  apakškategorija ar MET vērtībām no vecā rīka.

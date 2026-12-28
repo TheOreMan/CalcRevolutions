@@ -131,6 +131,22 @@ Navigations are network-first, so a new deploy is picked up when online;
 hashed assets are cache-first. Bump `CACHE_VERSION` in `public/sw.js`
 when its logic changes.
 
+## Versioning and rollback
+
+The footer shows the app version and links to the version history,
+visible to every user (also logged out and researcher). `CHANGELOG.md`
+in the repo root is the source of truth; `src/domain/changelog.ts` is an
+embedded lv/en copy so the history works offline. For each release bump
+all four together: `CHANGELOG.md` (new entry on top), `package.json`
+version, `APP_VERSION` in `src/domain/version.ts`, and the entry in
+`src/domain/changelog.ts`. `src/__tests__/changelog.test.ts` fails if
+they drift apart.
+
+Rollback to a previous version = redeploy that version's code (ask the
+administrator/Muse, naming the version number from the history). Only
+the app code changes; respondent data in Supabase and in browsers is
+not rolled back.
+
 ## Data notes
 
 - Exact birth date is stored, as in the old tool (decision 2026-12-27).
