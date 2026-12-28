@@ -14,6 +14,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.4.3",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Salabota tiešsaistes/bezsaistes statusa noteikšana: savienojums tiek aktīvi pārbaudīts (ielādējot lapu, ik pēc 30 sekundēm un atgriežoties cilnē), tāpēc \"bezsaiste\" parādās uzreiz, arī ja Wi-Fi ir ieslēgts, bet interneta nav, un arī pēc lapas pārlādes. Kamēr pārbaude nav atbildējusi, rādās \"pārbauda savienojumu…\".",
+        "Galvenes nosaukums \"CalcRevolutions\" ar ikonu ir klikšķināms un ved uz sākumlapu (respondentu sarakstu); tāpat kājenē.",
+        "Sadaļā \"Mans konts\" neitrāls teksts: paroli var mainīt jebkurā laikā.",
+        "Valodu pārslēdzējam pievienoti karodziņi (LV — Latvijas, EN — Lielbritānijas), aktīvā valoda izcelta.",
+        "Palīdzības lapā un lietotāju pārvaldībā piebilde, ka uzaicinājuma un paroles atjaunošanas e-pasti nāk no Supabase un cilvēks par tiem iepriekš jābrīdina.",
+      ],
+      en: [
+        "Fixed online/offline detection: the connection is actively checked (on page load, every 30 seconds, and when returning to the tab), so \"offline\" appears immediately, even when Wi-Fi is on but there is no internet, and also after a page reload. Until the check answers, it shows \"checking connection…\".",
+        "The \"CalcRevolutions\" header title with its icon is clickable and leads home (respondent list); same in the footer.",
+        "Neutral wording under \"My account\": the password can be changed at any time.",
+        "Flag icons added to the language switcher (LV — Latvian flag, EN — UK flag), active language highlighted.",
+        "Help page and user management now note that invitation and password-reset emails come from Supabase and the person should be warned beforehand.",
+      ],
+    },
+  },
+  {
     version: "0.4.2",
     date: "2026-12-28",
     items: {
