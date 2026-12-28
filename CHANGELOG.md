@@ -5,6 +5,14 @@
 `src/domain/version.ts` un `src/domain/changelog.ts` (testi pārbauda, ka
 tie sakrīt). Versiju vēsture lietotnē redzama visiem lietotājiem kājenē.
 
+## [0.4.6] — 2026-12-28
+
+- Palīdzības lapā un redaktorā pie statusa lauka izskaidroti
+  respondenta statusi: melnraksts (intervija vēl notiek), pabeigts
+  (ievade pabeigta, gatavs pārbaudei) un pārbaudīts (cits cilvēks
+  pārskatījis un pieņēmis). Statuss mainās tikai manuāli un neko
+  nebloķē.
+
 ## [0.4.5] — 2026-12-28
 
 - Privātuma labojums: pēc izrakstīšanās respondentu dati vairs nav
