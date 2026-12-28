@@ -5,6 +5,15 @@
 `src/domain/version.ts` un `src/domain/changelog.ts` (testi pārbauda, ka
 tie sakrīt). Versiju vēsture lietotnē redzama visiem lietotājiem kājenē.
 
+## [0.4.4] — 2026-12-28
+
+- Katrs lietotājs sadaļā "Mans konts" var ievadīt savu vārdu un
+  uzvārdu; administrators to redz lietotāju sarakstā blakus e-pastam,
+  un tas rādās arī galvenē. Ja vārds nav ievadīts, rādās tikai
+  e-pasts. Nepieciešama vienreizēja datubāzes migrācija
+  `0002_display_name.sql`; līdz tās palaišanai lietotne strādā kā
+  līdz šim, tikai vārda lauks ir atslēgts.
+
 ## [0.4.3] — 2026-12-28
 
 - Salabota tiešsaistes/bezsaistes statusa noteikšana: savienojums tagad

@@ -86,6 +86,15 @@ Supabase project: `fytgehgzacvozexcojkf`
    password under "Mans konts"; "Aizmirsu paroli" on the login form
    sends a reset email. User creation/deletion stays in the Supabase
    dashboard (it needs the service key, which never goes in the app).
+   Each person can enter their first and last name under "Mans konts";
+   it is shown in the admin user list next to the email.
+4b. **Display-name migration (v0.4.4, one-time).** SQL Editor → paste
+   the whole `supabase/migrations/0002_display_name.sql` → Run. It adds
+   `profiles.display_name`, an own-row update policy, a trigger that
+   stops non-admins changing role/email/id/created_at, and the
+   `set_display_name` function the app uses. Safe to re-run. Until it
+   is run, the app still works — the name field is just disabled with
+   a note.
 5. **Give the app the anon key.** Settings → API → copy the `anon`
    public key. Either paste it into `FALLBACK_ANON_KEY` in
    `src/supabaseClient.ts`, or (preferred) add GitHub Actions
