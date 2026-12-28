@@ -14,6 +14,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.4.6",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Palīdzības lapā un redaktorā pie statusa lauka izskaidroti respondenta statusi: melnraksts (intervija vēl notiek), pabeigts (ievade pabeigta, gatavs pārbaudei) un pārbaudīts (cits cilvēks pārskatījis un pieņēmis). Statuss mainās tikai manuāli un neko nebloķē.",
+      ],
+      en: [
+        "The help page and the editor status field now explain the respondent statuses: draft (interview still in progress), complete (entry finished, ready for review) and checked (another person reviewed and accepted it). Status is changed only manually and blocks nothing.",
+      ],
+    },
+  },
+  {
     version: "0.4.5",
     date: "2026-12-28",
     items: {
