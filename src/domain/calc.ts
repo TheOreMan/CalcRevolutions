@@ -197,6 +197,119 @@ export function analyzePeriod(
   };
 }
 
+export interface RangeAnalysis {
+  categories: CategoryTotals[];
+  total: CategoryTotals;
+  /** Denominator days: interval length, or total period days for overall. */
+  totalDays: number;
+  /** Union of period days inside the range (overlaps counted once). */
+  coveredDays: number;
+  coveragePct: number;
+  from: string;
+  to: string;
+}
+
+function overlapDays(
+  periodFrom: string, periodTo: string, from: string, to: string,
+): number {
+  const start = periodFrom > from ? periodFrom : from;
+  const end = periodTo < to ? periodTo : to;
+  return start <= end ? inclusiveDays(start, end) : 0;
+}
+
+/**
+ * Weighted analysis over all periods (overall) or a date interval.
+ * Each period contributes its per-day averages weighted by the number of
+ * its days inside the range. Interval averages divide by the whole
+ * interval length (gaps dilute, coverage % shows how much is covered);
+ * overall averages divide by total covered period days. Empty input
+ * yields zeros, never NaN. kcal is null if any contributing period
+ * lacks a computable BMR.
+ */
+export function analyzeRange(
+  respondent: Respondent,
+  method: BmrMethod = "mifflin",
+  from?: string,
+  to?: string,
+): RangeAnalysis {
+  const dated = respondent.periods.filter(
+    (p) => parseIsoDate(p.from) && parseIsoDate(p.to) && p.from <= p.to,
+  );
+  const rangeFrom = from ?? dated.reduce((m, p) => (p.from < m ? p.from : m), dated[0]?.from ?? "");
+  const rangeTo = to ?? dated.reduce((m, p) => (p.to > m ? p.to : m), dated[0]?.to ?? "");
+  const intervalDays = rangeFrom && rangeTo ? inclusiveDays(rangeFrom, rangeTo) : 0;
+
+  const acc = new Map<CategoryCode, { hours: number; metHours: number; kcal: number }>();
+  for (const code of CATEGORY_CODES) acc.set(code, { hours: 0, metHours: 0, kcal: 0 });
+  let weightedDays = 0;
+  let kcalKnown = true;
+  const coveredIntervals: [string, string][] = [];
+
+  for (const period of dated) {
+    const days = overlapDays(period.from, period.to, rangeFrom, rangeTo);
+    if (days === 0) continue;
+    coveredIntervals.push([
+      period.from > rangeFrom ? period.from : rangeFrom,
+      period.to < rangeTo ? period.to : rangeTo,
+    ]);
+    const a = analyzePeriod(respondent, period, method);
+    weightedDays += days;
+    if (a.total.kcalPerWeek === null) kcalKnown = false;
+    for (const c of a.categories) {
+      const bucket = acc.get(c.categoryCode)!;
+      bucket.hours += c.hoursPerDay * days;
+      bucket.metHours += c.metHoursPerDay * days;
+      bucket.kcal += (c.kcalPerWeek ?? 0) * days;
+    }
+  }
+
+  // Union coverage (overlapping periods counted once).
+  coveredIntervals.sort((a, b) => a[0].localeCompare(b[0]));
+  let coveredDays = 0;
+  let curStart = "";
+  let curEnd = "";
+  for (const [s, e] of coveredIntervals) {
+    if (!curStart) { curStart = s; curEnd = e; }
+    else if (s <= curEnd) { if (e > curEnd) curEnd = e; }
+    else { coveredDays += inclusiveDays(curStart, curEnd); curStart = s; curEnd = e; }
+  }
+  if (curStart) coveredDays += inclusiveDays(curStart, curEnd);
+
+  const isInterval = from !== undefined || to !== undefined;
+  const denominator = isInterval ? intervalDays : weightedDays;
+  const toTotals = (code: CategoryCode): CategoryTotals => {
+    const b = acc.get(code)!;
+    const hours = denominator > 0 ? b.hours / denominator : 0;
+    const metHours = denominator > 0 ? b.metHours / denominator : 0;
+    return {
+      categoryCode: code,
+      hoursPerDay: hours,
+      metHoursPerDay: metHours,
+      metPerWeek: metHours * 7,
+      kcalPerWeek: kcalKnown && denominator > 0 ? b.kcal / denominator : null,
+    };
+  };
+  const categories = CATEGORY_CODES.map(toTotals);
+  const total: CategoryTotals = {
+    categoryCode: "free",
+    hoursPerDay: categories.reduce((s, c) => s + c.hoursPerDay, 0),
+    metHoursPerDay: categories.reduce((s, c) => s + c.metHoursPerDay, 0),
+    metPerWeek: categories.reduce((s, c) => s + c.metPerWeek, 0),
+    kcalPerWeek: kcalKnown && denominator > 0
+      ? categories.reduce((s, c) => s + (c.kcalPerWeek ?? 0), 0)
+      : null,
+  };
+  return {
+    categories,
+    total,
+    totalDays: denominator,
+    coveredDays,
+    coveragePct: intervalDays > 0 ? (coveredDays / intervalDays) * 100 : 0,
+    from: rangeFrom,
+    to: rangeTo,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
@@ -239,7 +352,6 @@ export function validateRespondent(r: Respondent): ValidationWarning[] {
   if (!parseIsoDate(r.birthDate)) warnings.push({ code: "missing-birth-date" });
   if (!parseIsoDate(r.surveyDate)) warnings.push({ code: "missing-survey-date" });
 
-  let previous: Period | null = null;
   for (const period of r.periods) {
     const from = parseIsoDate(period.from);
     const to = parseIsoDate(period.to);
@@ -252,18 +364,6 @@ export function validateRespondent(r: Respondent): ValidationWarning[] {
         warnings.push({ code: "period-after-survey", periodUuid: period.uuid, detail: period.to });
       if (r.birthDate && period.from < r.birthDate)
         warnings.push({ code: "period-before-birth", periodUuid: period.uuid });
-      if (previous && parseIsoDate(previous.from) && parseIsoDate(previous.to)) {
-        if (period.from < previous.from)
-          warnings.push({ code: "period-out-of-order", periodUuid: period.uuid });
-        if (period.from <= previous.to)
-          warnings.push({ code: "period-overlap", periodUuid: period.uuid });
-        else {
-          const gapDays = inclusiveDays(previous.to, period.from) - 2;
-          if (gapDays > 0)
-            warnings.push({ code: "period-gap", periodUuid: period.uuid, detail: String(gapDays) });
-        }
-      }
-      previous = period;
     }
 
     if (!period.weightKg) warnings.push({ code: "missing-weight", periodUuid: period.uuid });
@@ -317,6 +417,28 @@ export function validateRespondent(r: Respondent): ValidationWarning[] {
             detail: entry.subcategoryCode,
           });
       }
+    }
+  }
+
+  // Gap/overlap are judged on chronological order, not list order:
+  // periods listed out of order are their own (cosmetic) warning and
+  // must not produce false gaps/overlaps.
+  const dated = r.periods.filter(
+    (p) => parseIsoDate(p.from) && parseIsoDate(p.to) && p.from <= p.to,
+  );
+  const sorted = [...dated].sort((a, b) => a.from.localeCompare(b.from));
+  if (dated.some((p, i) => p.uuid !== sorted[i].uuid)) {
+    warnings.push({ code: "period-out-of-order" });
+  }
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const cur = sorted[i];
+    if (cur.from <= prev.to) {
+      warnings.push({ code: "period-overlap", periodUuid: cur.uuid });
+    } else {
+      const gapDays = inclusiveDays(prev.to, cur.from) - 2;
+      if (gapDays > 0)
+        warnings.push({ code: "period-gap", periodUuid: cur.uuid, detail: String(gapDays) });
     }
   }
   return warnings;

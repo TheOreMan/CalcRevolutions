@@ -100,6 +100,24 @@ export function newUuid(): string {
   return crypto.randomUUID();
 }
 
+/**
+ * Duplicate a day type (volume + all entries, fresh uuids). The copy
+ * becomes a custom type named "<display name> (<copy suffix>)" so two
+ * variants of e.g. workdays can be described separately.
+ */
+export function duplicateDayType(
+  dayType: DayType,
+  displayName: string,
+  copySuffix: string,
+): DayType {
+  const copy: DayType = JSON.parse(JSON.stringify(dayType));
+  copy.uuid = newUuid();
+  copy.kind = "custom";
+  copy.name = `${displayName} (${copySuffix})`;
+  for (const e of copy.entries) e.uuid = newUuid();
+  return copy;
+}
+
 export function emptyDayTypes(): DayType[] {
   return [
     { uuid: newUuid(), kind: "workdays", name: "", daysPerWeek: 5, weeksPerYear: 48.18, entries: [] },
