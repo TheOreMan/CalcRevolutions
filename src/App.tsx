@@ -8,15 +8,20 @@ import {
 import { CATEGORIES, MET_TABLE_VERSION, SUBCATEGORIES, subcategoryByCode } from "./domain/catalog";
 import {
   analyzePeriod,
+  analyzeRange,
   completeness,
   dayTypeHours,
+  entryHoursPerDayTypeDay,
+  entryMet,
   inclusiveDays,
   parseDecimal,
   validateRespondent,
+  type CategoryTotals,
 } from "./domain/calc";
 import { t, warningLabel } from "./domain/i18n";
 import { parseLegacyWorkbook, type ImportPreview } from "./domain/legacyExcel";
 import {
+  duplicateDayType,
   emptyPeriod,
   emptyRespondent,
   newUuid,
@@ -311,6 +316,9 @@ export default function App() {
                       </span>
                     </td>
                     <td>
+                      <button onClick={() => { setSelectedUuid(r.uuid); setView("analysis"); }}>
+                        {t(lang, "analysis")}
+                      </button>{" "}
                       <button onClick={() => { setSelectedUuid(r.uuid); setView("editor"); }}>
                         {t(lang, "editor")}
                       </button>{" "}
@@ -389,6 +397,12 @@ export default function App() {
   );
 }
 
+function dayTypeTitle(lang: Language, dayType: DayType): string {
+  return dayType.kind === "custom"
+    ? dayType.name || t(lang, "custom")
+    : t(lang, dayType.kind === "vacation" ? "vacation" : dayType.kind);
+}
+
 function Editor({
   lang, respondent, update,
 }: {
@@ -397,6 +411,13 @@ function Editor({
   update: (mutate: (r: Respondent) => void) => void;
 }) {
   const warnings = validateRespondent(respondent);
+  // Collapsible periods/day types; state remembered while editing.
+  // Default: first period open, others collapsed; day types open.
+  const [openPeriods, setOpenPeriods] = useState<Record<string, boolean>>({});
+  const [openDayTypes, setOpenDayTypes] = useState<Record<string, boolean>>({});
+  const periodOpen = (uuid: string, index: number) => openPeriods[uuid] ?? index === 0;
+  const dayTypeOpen = (uuid: string) => openDayTypes[uuid] ?? true;
+
   return (
     <>
       <section className="card">
@@ -445,15 +466,27 @@ function Editor({
         )}
       </section>
 
-      {respondent.periods.map((period, pi) => (
+      {respondent.periods.map((period, pi) => {
+        const open = periodOpen(period.uuid, pi);
+        const closures = period.dayTypes
+          .filter((dt) => dt.daysPerWeek > 0 && dt.weeksPerYear > 0)
+          .map((dt) => `${dayTypeTitle(lang, dt)} ${dayTypeHours(dt).toFixed(2)} h`)
+          .join(" · ");
+        return (
         <section className="card" key={period.uuid}>
           <div className="row" style={{ justifyContent: "space-between" }}>
-            <h3>
-              {period.name || `${t(lang, "periods")} ${pi + 1}`}
-              {period.from && period.to && (
-                <small className="muted"> · {inclusiveDays(period.from, period.to)} {t(lang, "days")}</small>
-              )}
-            </h3>
+            <button className="toggle" aria-expanded={open}
+              title={open ? t(lang, "collapse") : t(lang, "expand")}
+              onClick={() => setOpenPeriods((s) => ({ ...s, [period.uuid]: !open }))}>
+              {open ? "▾" : "▸"}{" "}
+              <strong>{period.name || `${t(lang, "periods")} ${pi + 1}`}</strong>
+              <small className="muted">
+                {period.from && period.to && (
+                  <> · {period.from} – {period.to} · {inclusiveDays(period.from, period.to)} {t(lang, "days")}</>
+                )}
+                {closures && <> · {closures}</>}
+              </small>
+            </button>
             <div className="row">
               <button onClick={() => update((r) => {
                 r.periods.splice(pi + 1, 0, cloneWithNewUuids(r.periods[pi]));
@@ -463,18 +496,12 @@ function Editor({
               })}>{t(lang, "delete")}</button>
             </div>
           </div>
+          {open && (
+          <>
           <div className="row">
             <label>{t(lang, "periodName")}
               <input value={period.name}
                 onChange={(e) => update((r) => { r.periods[pi].name = e.target.value; })} />
-            </label>
-            <label>{t(lang, "periodKind")}
-              <select value={period.kind}
-                onChange={(e) => update((r) => { r.periods[pi].kind = e.target.value as Period["kind"]; })}>
-                {(["studies", "work", "army", "abroad", "retirement", "other"] as const).map((k) => (
-                  <option key={k} value={k}>{t(lang, `kind_${k}`)}</option>
-                ))}
-              </select>
             </label>
             <label>{t(lang, "from")}
               <input type="date" value={period.from}
@@ -511,10 +538,27 @@ function Editor({
 
           {period.dayTypes.map((dayType, di) => (
             <DayTypeEditor key={dayType.uuid} lang={lang} dayType={dayType}
+              open={dayTypeOpen(dayType.uuid)}
+              onToggle={() => setOpenDayTypes((s) => ({ ...s, [dayType.uuid]: !dayTypeOpen(dayType.uuid) }))}
+              onDuplicate={() => update((r) => {
+                const src = r.periods[pi].dayTypes[di];
+                r.periods[pi].dayTypes.splice(di + 1, 0,
+                  duplicateDayType(src, dayTypeTitle(lang, src), t(lang, "copySuffix")));
+              })}
+              onDelete={() => update((r) => { r.periods[pi].dayTypes.splice(di, 1); })}
               update={(mutate) => update((r) => mutate(r.periods[pi].dayTypes[di]))} />
           ))}
+          <button onClick={() => update((r) => {
+            r.periods[pi].dayTypes.push({
+              uuid: newUuid(), kind: "custom", name: "",
+              daysPerWeek: 1, weeksPerYear: 52.18, entries: [],
+            });
+          })}>{t(lang, "addDayType")}</button>
+          </>
+          )}
         </section>
-      ))}
+        );
+      })}
       <button className="primary" onClick={() => update((r) => { r.periods.push(emptyPeriod()); })}>
         {t(lang, "addPeriod")}
       </button>
@@ -523,49 +567,61 @@ function Editor({
 }
 
 function DayTypeEditor({
-  lang, dayType, update,
+  lang, dayType, open, onToggle, onDuplicate, onDelete, update,
 }: {
   lang: Language;
   dayType: DayType;
+  open: boolean;
+  onToggle: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
   update: (mutate: (dt: DayType) => void) => void;
 }) {
-  const [picker, setPicker] = useState("");
+  const [pickers, setPickers] = useState<Record<string, string>>({});
   const hours = dayTypeHours(dayType);
   const active = dayType.daysPerWeek > 0 && dayType.weeksPerYear > 0;
-  const title = dayType.kind === "custom"
-    ? dayType.name || t(lang, "custom")
-    : t(lang, dayType.kind === "vacation" ? "vacation" : dayType.kind);
+  const title = dayTypeTitle(lang, dayType);
 
-  const addEntry = () => {
-    if (!picker) return;
-    let entry: Entry;
-    if (picker.startsWith("cat:")) {
-      entry = {
-        uuid: newUuid(), categoryCode: picker.slice(4) as Entry["categoryCode"],
-        subcategoryCode: null, value: 0, unit: "h/day", comment: "", uncertain: false,
-      };
-    } else {
-      const sub = subcategoryByCode.get(picker);
-      if (!sub) return;
-      entry = {
-        uuid: newUuid(), categoryCode: sub.categoryCode, subcategoryCode: sub.code,
-        value: 0, unit: "h/day", comment: "", uncertain: false,
-      };
-    }
+  const addEntry = (categoryCode: Entry["categoryCode"]) => {
+    const sub = subcategoryByCode.get(pickers[categoryCode] ?? "");
+    if (!sub || sub.categoryCode !== categoryCode) return;
+    const entry: Entry = {
+      uuid: newUuid(), categoryCode: sub.categoryCode, subcategoryCode: sub.code,
+      value: 0, unit: "h/day", comment: "", uncertain: false,
+    };
     update((dt) => { dt.entries.push(entry); });
   };
 
   return (
     <div className="daytype">
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <strong>{title}</strong>
-        {active && (
-          <span className={Math.abs(hours - 24) <= 0.25 ? "closure-ok" : "closure-bad"}>
-            {t(lang, "closure")}: {hours.toFixed(2)} / 24 h
-          </span>
-        )}
+        <button className="toggle" aria-expanded={open}
+          title={open ? t(lang, "collapse") : t(lang, "expand")} onClick={onToggle}>
+          {open ? "▾" : "▸"} <strong>{title}</strong>
+          <small className="muted">
+            {" "}· {dayType.daysPerWeek} × {dayType.weeksPerYear}
+            {active && <> · {t(lang, "closure")}: {hours.toFixed(2)} / 24 h</>}
+          </small>
+        </button>
+        <div className="row">
+          {active && (
+            <span className={Math.abs(hours - 24) <= 0.25 ? "closure-ok" : "closure-bad"}>
+              {hours.toFixed(2)} / 24 h
+            </span>
+          )}
+          <button onClick={onDuplicate}>{t(lang, "duplicateDayType")}</button>
+          <button className="danger" onClick={onDelete}>{t(lang, "delete")}</button>
+        </div>
       </div>
+      {open && (
+      <>
       <div className="row">
+        {dayType.kind === "custom" && (
+          <label>{t(lang, "periodName")}
+            <input value={dayType.name}
+              onChange={(e) => update((dt) => { dt.name = e.target.value; })} />
+          </label>
+        )}
         <label>{t(lang, "daysPerWeek")}
           <input inputMode="decimal" defaultValue={dayType.daysPerWeek}
             key={`d-${dayType.uuid}-${dayType.daysPerWeek}`}
@@ -578,59 +634,131 @@ function DayTypeEditor({
         </label>
       </div>
 
-      {dayType.entries.map((entry, ei) => {
-        const sub = entry.subcategoryCode ? subcategoryByCode.get(entry.subcategoryCode) : null;
-        const cat = CATEGORIES.find((c) => c.code === entry.categoryCode);
+      {CATEGORIES.map((cat) => {
+        const entries = dayType.entries
+          .map((entry, ei) => ({ entry, ei }))
+          .filter(({ entry }) => entry.categoryCode === cat.code);
+        const subHours = entries.reduce(
+          (s, { entry }) => s + entryHoursPerDayTypeDay(entry, dayType), 0);
+        const subMetWeek = entries.reduce(
+          (s, { entry }) => s + entryHoursPerDayTypeDay(entry, dayType) * entryMet(entry), 0)
+          * dayType.daysPerWeek * dayType.weeksPerYear / 52.18;
         return (
-          <div className="entry" key={entry.uuid}>
-            <span className="name">
-              {sub ? sub.names[lang] : entry.originalName ?? cat?.names[lang]}
-              {sub && <small className="muted"> · {sub.met} MET</small>}
-              {!sub && <small className="warn"> · 0 MET</small>}
-            </span>
-            <input style={{ width: 80 }} inputMode="decimal" defaultValue={entry.value}
-              key={`v-${entry.uuid}-${entry.value}`}
-              aria-label={t(lang, "value")}
-              onBlur={(e) => update((dt) => {
-                dt.entries[ei].value = parseDecimal(e.target.value) ?? 0;
-              })} />
-            <select value={entry.unit} aria-label={t(lang, "unit")}
-              onChange={(e) => update((dt) => { dt.entries[ei].unit = e.target.value as Unit; })}>
-              {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-            </select>
-            <input placeholder={t(lang, "comment")} value={entry.comment}
-              onChange={(e) => update((dt) => { dt.entries[ei].comment = e.target.value; })} />
-            <label style={{ flexDirection: "row", alignItems: "center" }}>
-              <input type="checkbox" checked={entry.uncertain}
-                onChange={(e) => update((dt) => { dt.entries[ei].uncertain = e.target.checked; })} />
-              {t(lang, "uncertain")}
-            </label>
-            <button className="danger" onClick={() => update((dt) => { dt.entries.splice(ei, 1); })}>
-              {t(lang, "delete")}
-            </button>
+          <div key={cat.code} className="category-group">
+            <div className="row category-header" style={{ justifyContent: "space-between" }}>
+              <strong>{cat.names[lang]}</strong>
+              <small className="muted">
+                {subHours.toFixed(2)} {t(lang, "hoursPerDay")} · {subMetWeek.toFixed(2)} {t(lang, "metPerWeek")}
+              </small>
+            </div>
+            {entries.map(({ entry, ei }) => {
+              const sub = entry.subcategoryCode
+                ? subcategoryByCode.get(entry.subcategoryCode) : null;
+              return (
+                <div className="entry" key={entry.uuid} style={{ marginLeft: 24 }}>
+                  <span className="name">
+                    {sub ? sub.names[lang] : entry.originalName ?? cat.names[lang]}
+                    {sub && <small className="muted"> · {sub.met} MET</small>}
+                    {!sub && (
+                      <span className="badge warn-badge">{t(lang, "categoryOnlyWarning")}</span>
+                    )}
+                  </span>
+                  {!sub && (
+                    <select aria-label={t(lang, "assignSubcategory")} value=""
+                      onChange={(e) => update((dt) => {
+                        dt.entries[ei].subcategoryCode = e.target.value;
+                        delete dt.entries[ei].originalName;
+                      })}>
+                      <option value="">{t(lang, "assignSubcategory")}</option>
+                      {SUBCATEGORIES.filter((s) => s.categoryCode === cat.code).map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {s.names[lang]} · {s.met} MET
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input style={{ width: 80 }} inputMode="decimal" defaultValue={entry.value}
+                    key={`v-${entry.uuid}-${entry.value}`}
+                    aria-label={t(lang, "value")}
+                    onBlur={(e) => update((dt) => {
+                      dt.entries[ei].value = parseDecimal(e.target.value) ?? 0;
+                    })} />
+                  <select value={entry.unit} aria-label={t(lang, "unit")}
+                    onChange={(e) => update((dt) => { dt.entries[ei].unit = e.target.value as Unit; })}>
+                    {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                  </select>
+                  <input placeholder={t(lang, "comment")} value={entry.comment}
+                    onChange={(e) => update((dt) => { dt.entries[ei].comment = e.target.value; })} />
+                  <label style={{ flexDirection: "row", alignItems: "center" }}
+                    title={t(lang, "uncertainHint")}>
+                    <input type="checkbox" checked={entry.uncertain}
+                      onChange={(e) => update((dt) => { dt.entries[ei].uncertain = e.target.checked; })} />
+                    {t(lang, "uncertain")}
+                  </label>
+                  <button className="danger" onClick={() => update((dt) => { dt.entries.splice(ei, 1); })}>
+                    {t(lang, "delete")}
+                  </button>
+                </div>
+              );
+            })}
+            <div className="row" style={{ marginLeft: 24, marginTop: 4 }}>
+              <select value={pickers[cat.code] ?? ""} style={{ maxWidth: 520 }}
+                aria-label={`${t(lang, "addEntry")}: ${cat.names[lang]}`}
+                onChange={(e) => setPickers((s) => ({ ...s, [cat.code]: e.target.value }))}>
+                <option value="">{t(lang, "choose")}</option>
+                {SUBCATEGORIES.filter((s) => s.categoryCode === cat.code).map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.names[lang]} · {s.met} MET
+                  </option>
+                ))}
+              </select>
+              <button onClick={() => addEntry(cat.code)} disabled={!pickers[cat.code]}>
+                {t(lang, "addEntry")}
+              </button>
+            </div>
           </div>
         );
       })}
-
-      <div className="row" style={{ marginTop: 8 }}>
-        <select value={picker} onChange={(e) => setPicker(e.target.value)} style={{ maxWidth: 520 }}>
-          <option value="">{t(lang, "choose")}</option>
-          {CATEGORIES.map((cat) => (
-            <optgroup key={cat.code} label={cat.names[lang]}>
-              <option value={`cat:${cat.code}`}>
-                {cat.names[lang]} {t(lang, "categoryOnly")}
-              </option>
-              {SUBCATEGORIES.filter((s) => s.categoryCode === cat.code).map((s) => (
-                <option key={s.code} value={s.code}>
-                  {s.names[lang]} · {s.met} MET
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        <button onClick={addEntry} disabled={!picker}>{t(lang, "addEntry")}</button>
-      </div>
+      </>
+      )}
     </div>
+  );
+}
+
+function CategoryTable({
+  lang, categories, total,
+}: {
+  lang: Language;
+  categories: CategoryTotals[];
+  total: CategoryTotals;
+}) {
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>{t(lang, "category")}</th>
+          <th className="num">{t(lang, "hoursPerDay")}</th>
+          <th className="num">{t(lang, "metPerWeek")}</th>
+          <th className="num">{t(lang, "kcalPerWeek")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {categories.map((c) => (
+          <tr key={c.categoryCode}>
+            <td>{CATEGORIES.find((x) => x.code === c.categoryCode)?.names[lang]}</td>
+            <td className="num">{c.hoursPerDay.toFixed(2)}</td>
+            <td className="num">{c.metPerWeek.toFixed(2)}</td>
+            <td className="num">{c.kcalPerWeek === null ? "—" : c.kcalPerWeek.toFixed(0)}</td>
+          </tr>
+        ))}
+        <tr className="total">
+          <td>{t(lang, "total")}</td>
+          <td className="num">{total.hoursPerDay.toFixed(2)}</td>
+          <td className="num">{total.metPerWeek.toFixed(2)}</td>
+          <td className="num">{total.kcalPerWeek === null ? "—" : total.kcalPerWeek.toFixed(0)}</td>
+        </tr>
+      </tbody>
+    </table>
   );
 }
 
@@ -643,6 +771,15 @@ function Analysis({
   setMethod: (m: BmrMethod) => void;
 }) {
   const warnings = validateRespondent(respondent);
+  const dated = respondent.periods.filter((p) => p.from && p.to);
+  const defaultFrom = dated.reduce((m, p) => (p.from < m ? p.from : m), dated[0]?.from ?? "");
+  const defaultTo = dated.reduce((m, p) => (p.to > m ? p.to : m), dated[0]?.to ?? "");
+  const [intervalFrom, setIntervalFrom] = useState(defaultFrom);
+  const [intervalTo, setIntervalTo] = useState(defaultTo);
+  const overall = analyzeRange(respondent, method);
+  const interval = analyzeRange(
+    respondent, method, intervalFrom || defaultFrom, intervalTo || defaultTo);
+
   return (
     <section className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
@@ -655,6 +792,32 @@ function Analysis({
         </label>
       </div>
       <p><small className="muted">MET {MET_TABLE_VERSION} · kcal/week = MET-hours/day / 24 × BMR × 7</small></p>
+
+      <h3>
+        {t(lang, "overallAnalysis")}
+        <small className="muted">
+          {" "}· {overall.from} – {overall.to} · {overall.coveredDays} {t(lang, "days")}
+        </small>
+      </h3>
+      <CategoryTable lang={lang} categories={overall.categories} total={overall.total} />
+
+      <h3>{t(lang, "intervalAnalysis")}</h3>
+      <div className="row">
+        <label>{t(lang, "from")}
+          <input type="date" value={intervalFrom}
+            onChange={(e) => setIntervalFrom(e.target.value)} />
+        </label>
+        <label>{t(lang, "to")}
+          <input type="date" value={intervalTo}
+            onChange={(e) => setIntervalTo(e.target.value)} />
+        </label>
+        <span className="badge">
+          {t(lang, "coverage")}: {interval.coveragePct.toFixed(1)}%
+          {" "}({interval.coveredDays} / {interval.totalDays} {t(lang, "coveredDays")})
+        </span>
+      </div>
+      <CategoryTable lang={lang} categories={interval.categories} total={interval.total} />
+
       {respondent.periods.map((period) => {
         const a = analyzePeriod(respondent, period, method);
         return (
@@ -663,32 +826,7 @@ function Analysis({
               {period.name || period.from} ({period.from} – {period.to}, {a.periodDays} {t(lang, "days")})
               {a.bmr !== null && <small className="muted"> · BMR {a.bmr.toFixed(0)} kcal/day</small>}
             </h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>{t(lang, "category")}</th>
-                  <th className="num">{t(lang, "hoursPerDay")}</th>
-                  <th className="num">{t(lang, "metPerWeek")}</th>
-                  <th className="num">{t(lang, "kcalPerWeek")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {a.categories.map((c) => (
-                  <tr key={c.categoryCode}>
-                    <td>{CATEGORIES.find((x) => x.code === c.categoryCode)?.names[lang]}</td>
-                    <td className="num">{c.hoursPerDay.toFixed(2)}</td>
-                    <td className="num">{c.metPerWeek.toFixed(2)}</td>
-                    <td className="num">{c.kcalPerWeek === null ? "—" : c.kcalPerWeek.toFixed(0)}</td>
-                  </tr>
-                ))}
-                <tr className="total">
-                  <td>{t(lang, "total")}</td>
-                  <td className="num">{a.total.hoursPerDay.toFixed(2)}</td>
-                  <td className="num">{a.total.metPerWeek.toFixed(2)}</td>
-                  <td className="num">{a.total.kcalPerWeek === null ? "—" : a.total.kcalPerWeek.toFixed(0)}</td>
-                </tr>
-              </tbody>
-            </table>
+            <CategoryTable lang={lang} categories={a.categories} total={a.total} />
           </div>
         );
       })}
@@ -705,7 +843,6 @@ function Analysis({
     </section>
   );
 }
-
 
 function Conflicts({
   lang, conflicts, onResolved,

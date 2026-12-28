@@ -15,7 +15,7 @@ table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid #e3e7ef; padding: 6px 8px; text-align: left; font-size: 14px; }
 th.num, td.num { text-align: right; }
 tr.total td { font-weight: 700; border-top: 2px solid #b9c2d4; }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #e8edf7; font-size: 12px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #e8edf7; color: #20304d; font-size: 12px; font-weight: 600; }
 .warn { color: #8a5a00; }
 .closure-ok { color: #177245; font-weight: 600; }
 .closure-bad { color: #b3261e; font-weight: 600; }
@@ -24,3 +24,9 @@ tr.total td { font-weight: 700; border-top: 2px solid #b9c2d4; }
 .entry .name { min-width: 320px; flex: 1; }
 .tabs button.active { background: #20304d; color: #fff; }
 small.muted { color: #667; }
+
+button.toggle { border: 0; background: transparent; padding: 4px 0; text-align: left; font-size: 15px; }
+.category-group { margin-top: 12px; }
+.category-header { background: #eef2f9; border-radius: 6px; padding: 4px 8px; }
+.warn-badge { background: #fdeeda; color: #8a5a00; margin-left: 8px; }
+header .badge { background: #fff; color: #20304d; }
