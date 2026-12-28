@@ -13,7 +13,7 @@ const lv = {
   completeness: "Pilnīgums",
   sync: "Sinhronizācija",
   localOnly: "tikai lokāli",
-  draft: "melnsraksts",
+  draft: "melnraksts",
   complete: "pabeigts",
   checked: "pārbaudīts",
   back: "← Atpakaļ uz sarakstu",
@@ -119,6 +119,9 @@ const lv = {
   expand: "Izvērst",
   dayTypeName: "Dienas tipa nosaukums",
   collapse: "Sakļaut",
+  sortPeriods: "Sakārtot periodus pēc datumiem",
+  offlineWaiting: "Bezsaistē — izmaiņas gaida sinhronizāciju",
+  offlineLocal: "Bezsaistē — darbs turpinās lokāli, sinhronizācija atsāksies, kad būs internets",
 };
 
 export type I18nKey = keyof typeof lv;
@@ -240,6 +243,9 @@ const en: Record<I18nKey, string> = {
   expand: "Expand",
   dayTypeName: "Day type name",
   collapse: "Collapse",
+  sortPeriods: "Sort periods by date",
+  offlineWaiting: "Offline — changes are waiting to sync",
+  offlineLocal: "Offline — work continues locally, sync will resume when the internet returns",
 };
 
 const dictionaries: Record<Language, Record<I18nKey, string>> = { lv, en };

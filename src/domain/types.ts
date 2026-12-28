@@ -55,7 +55,7 @@ export interface Entry {
 export interface DayType {
   uuid: string;
   kind: DayTypeKind;
-  /** Custom display name; empty for standard kinds (name comes from i18n). */
+  /** User-set display name for any kind; empty = translated default from i18n. */
   name: string;
   daysPerWeek: number;
   weeksPerYear: number;

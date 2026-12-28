@@ -346,6 +346,37 @@ export interface ValidationWarning {
 
 const CLOSURE_TOLERANCE_H = 0.25;
 
+/**
+ * Periods in chronological order by start date. Stable: periods with
+ * the same start date keep their relative order, and undated periods
+ * go last (also in their original relative order). Pure, unit-tested.
+ */
+export function sortPeriods(periods: Period[]): Period[] {
+  return periods
+    .map((period, index) => ({ period, index }))
+    .sort((a, b) => {
+      const aDated = parseIsoDate(a.period.from) !== null;
+      const bDated = parseIsoDate(b.period.from) !== null;
+      if (aDated && bDated) {
+        const byDate = a.period.from.localeCompare(b.period.from);
+        if (byDate !== 0) return byDate;
+      } else if (aDated !== bDated) {
+        return aDated ? -1 : 1;
+      }
+      return a.index - b.index;
+    })
+    .map(({ period }) => period);
+}
+
+/** True when dated periods are not already in chronological list order. */
+export function periodsOutOfOrder(periods: Period[]): boolean {
+  const dated = periods.filter(
+    (p) => parseIsoDate(p.from) && parseIsoDate(p.to) && p.from <= p.to,
+  );
+  const sorted = sortPeriods(dated);
+  return dated.some((p, i) => p.uuid !== sorted[i].uuid);
+}
+
 export function validateRespondent(r: Respondent): ValidationWarning[] {
   const warnings: ValidationWarning[] = [];
   if (!r.id.trim()) warnings.push({ code: "missing-id" });
@@ -427,8 +458,8 @@ export function validateRespondent(r: Respondent): ValidationWarning[] {
   const dated = r.periods.filter(
     (p) => parseIsoDate(p.from) && parseIsoDate(p.to) && p.from <= p.to,
   );
-  const sorted = [...dated].sort((a, b) => a.from.localeCompare(b.from));
-  if (dated.some((p, i) => p.uuid !== sorted[i].uuid)) {
+  const sorted = sortPeriods(dated);
+  if (periodsOutOfOrder(r.periods)) {
     warnings.push({ code: "period-out-of-order" });
   }
   for (let i = 1; i < sorted.length; i++) {
