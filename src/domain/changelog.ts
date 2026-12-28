@@ -14,6 +14,36 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.4.2",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Pievienota palīdzības lapa \"Palīdzība\" visiem lietotājiem (arī bez pieteikšanās), latviski un angliski: darba gaita, 24 h noslēgums, precīzas aprēķinu formulas, brīdinājumu skaidrojumi, bezsaiste un sinhronizācija, Excel imports, lomas un konti, versiju vēsture, datu drošība.",
+        "Galvenē un analīzē \"MET legacy-4.3\" tagad rakstīts pašsaprotami: \"MET tabula: legacy-4.3\" ar paskaidrojumu, ka tā ir apakškategoriju MET vērtību tabulas versija, mantota no CalcReloaded v4.3.",
+      ],
+      en: [
+        "Added a \"Help\" page for every user (also without signing in), in Latvian and English: workflow, 24 h closure, exact calculation formulas, warning explanations, offline work and sync, Excel import, roles and accounts, version history, data security.",
+        "\"MET legacy-4.3\" in the header and analysis is now written self-explanatorily as \"MET table: legacy-4.3\", with a note that it is the subcategory MET value table version inherited from CalcReloaded v4.3.",
+      ],
+    },
+  },
+  {
+    version: "0.4.1",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Administratora skats \"Lietotāji\": visi konti ar lomām, lomu maiņa ar izvēlni (pēdējo administratoru pazemināt nevar).",
+        "Katrs lietotājs var nomainīt savu paroli sadaļā \"Mans konts\" (piemēram, pagaidu paroli, ko izveidoja administrators).",
+        "\"Aizmirsu paroli\" pieteikšanās formā: atjaunošanas saite e-pastā, jaunas paroles iestatīšana lietotnē.",
+      ],
+      en: [
+        "Admin \"Users\" view: all accounts with roles, role change via dropdown (the last admin cannot be demoted).",
+        "Every user can change their own password under \"My account\" (e.g. a temporary password created by an admin).",
+        "\"Forgot password\" on the login form: reset link by email, set a new password in the app.",
+      ],
+    },
+  },
+  {
     version: "0.4.0",
     date: "2026-12-28",
     items: {
