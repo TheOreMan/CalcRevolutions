@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { db } from "./db";
-import { supabase, supabaseConfigured, type Role } from "./supabaseClient";
+import { supabase, supabaseAnonKey, supabaseConfigured, supabaseUrl, type Role } from "./supabaseClient";
+import { nextConnectivity, pingSupabase, type Connectivity } from "./connectivity";
 import {
   asLocal, resolveConflict, syncNow, syncStatusOf,
   type ConflictChoice, type LocalRespondent,
@@ -97,7 +98,15 @@ export default function App() {
   // so it does not reset to "never" on every page load.
   const [lastSync, setLastSync] = useState<string>(storedLastSync);
   const [syncErrors, setSyncErrors] = useState<string[]>([]);
-  const [online, setOnline] = useState(navigator.onLine);
+  // Connectivity is actively pinged (navigator.onLine stays true when
+  // Wi-Fi is up but internet is gone). Until the first ping answers we
+  // honestly show "checking", not "online".
+  const [connectivity, setConnectivity] = useState<Connectivity>(
+    supabaseConfigured ? "checking" : navigator.onLine ? "online" : "offline",
+  );
+  const online = connectivity === "online";
+  const connectivityRef = useRef(connectivity);
+  connectivityRef.current = connectivity;
   const roleRef = useRef<Role | null>(null);
   roleRef.current = role;
 
@@ -110,9 +119,9 @@ export default function App() {
 
   const doSync = useCallback(async () => {
     if (!supabase || syncing) return;
-    if (!navigator.onLine) {
-      // Known offline: do not even try; the online event retries.
-      setOnline(false);
+    if (connectivityRef.current === "offline") {
+      // Known offline: do not even try; the connectivity check retries
+      // sync when the server becomes reachable again.
       return;
     }
     setSyncing(true);
@@ -121,10 +130,10 @@ export default function App() {
       if (report.offline) {
         // Network unreachable despite navigator.onLine: calm offline
         // state, not a red error. Changes simply wait.
-        setOnline(false);
+        setConnectivity("offline");
         setSyncErrors([]);
       } else {
-        setOnline(true);
+        setConnectivity("online");
         setSyncErrors(report.errors);
         if (report.errors.length === 0) {
           setLastSync(report.at);
@@ -168,16 +177,57 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Active connectivity check: ping Supabase on load, on online/offline
+  // events, when the tab becomes visible, and every 30 s. A failed ping
+  // flips the badge to offline immediately (no sync attempt needed);
+  // offline -> online triggers one sync. Pings never trigger sync by
+  // themselves otherwise.
+  const doSyncRef = useRef(doSync);
+  doSyncRef.current = doSync;
   useEffect(() => {
-    const onOnline = () => { setOnline(true); void doSync(); };
-    const onOffline = () => setOnline(false);
+    if (!supabaseConfigured) {
+      const onOnline = () => setConnectivity("online");
+      const onOffline = () => setConnectivity("offline");
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      return () => {
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+      };
+    }
+    let cancelled = false;
+    let inFlight = false;
+    const check = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const reachable = navigator.onLine
+          ? await pingSupabase(supabaseUrl, supabaseAnonKey)
+          : false;
+        if (cancelled) return;
+        const { state, cameOnline } = nextConnectivity(connectivityRef.current, reachable);
+        setConnectivity(state);
+        if (cameOnline) void doSyncRef.current();
+      } finally {
+        inFlight = false;
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 30_000);
+    const onOnline = () => void check();
+    const onOffline = () => setConnectivity("offline");
+    const onVisible = () => { if (document.visibilityState === "visible") void check(); };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
+      cancelled = true;
+      clearInterval(timer);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [doSync]);
+  }, []);
 
   const login = async () => {
     if (!supabase) return;
@@ -299,13 +349,17 @@ export default function App() {
     <>
       <header>
         <div>
-          <h1>{t(lang, "appTitle")}</h1>
+          <button type="button" className="brand" title={t(lang, "home")}
+            aria-label={t(lang, "home")} onClick={() => setView("list")}>
+            <AppIcon />
+            <h1>{t(lang, "appTitle")}</h1>
+          </button>
           <div className="subtitle">{t(lang, "appSubtitle")} · <span title={t(lang, "metTableHint")}>{t(lang, "metTable")}: {MET_TABLE_VERSION}</span></div>
         </div>
         <div className="row">
           {savedAt && <small>{t(lang, "autosaved")} {savedAt}</small>}
-          <span className={`badge ${online ? "badge-online" : "badge-offline"}`}>
-            {online ? t(lang, "online") : t(lang, "offline")}
+          <span className={`badge badge-${connectivity}`}>
+            {t(lang, connectivity === "checking" ? "checkingConnection" : connectivity)}
           </span>
           {supabaseConfigured && userEmail && (
             <>
@@ -344,8 +398,16 @@ export default function App() {
             onClick={() => { if (view !== "help" && view !== "versions") setPrevView(view); setView("help"); }}>
             {t(lang, "help")}
           </button>
-          <button onClick={() => setLang("lv")} disabled={lang === "lv"}>LV</button>
-          <button onClick={() => setLang("en")} disabled={lang === "en"}>EN</button>
+          <button type="button" className={`lang-btn ${lang === "lv" ? "active" : ""}`}
+            aria-pressed={lang === "lv"} aria-label="Latviešu valoda / Latvian"
+            title="Latviešu valoda / Latvian" onClick={() => setLang("lv")}>
+            <FlagLv /> LV
+          </button>
+          <button type="button" className={`lang-btn ${lang === "en" ? "active" : ""}`}
+            aria-pressed={lang === "en"} aria-label="English / Angļu valoda"
+            title="English / Angļu valoda" onClick={() => setLang("en")}>
+            <FlagUk /> EN
+          </button>
         </div>
       </header>
       <main>
@@ -366,7 +428,7 @@ export default function App() {
             {t(lang, "syncErrors")}: {syncErrors.join("; ")}
           </section>
         )}
-        {!online && supabaseConfigured && userEmail && (
+        {connectivity === "offline" && supabaseConfigured && userEmail && (
           <section className="card warn">
             {visible.some((r) => r.dirty)
               ? t(lang, "offlineWaiting")
@@ -524,7 +586,9 @@ export default function App() {
       </main>
       <footer>
         <span>
-          <strong>CalcRevolutions</strong> v{APP_VERSION} · {t(lang, "footerTagline")}
+          <button type="button" className="footer-brand" title={t(lang, "home")}
+            onClick={() => setView("list")}><strong>CalcRevolutions</strong></button>
+          {" "}v{APP_VERSION} · {t(lang, "footerTagline")}
         </span>
         <span className="row">
           <button className="footer-link"
@@ -538,6 +602,42 @@ export default function App() {
         </span>
       </footer>
     </>
+  );
+}
+
+// Clock mark, same design as public/icon.svg (PWA icon).
+function AppIcon() {
+  return (
+    <svg className="app-icon" viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+      <rect width="512" height="512" rx="110" fill="#2c4066" />
+      <circle cx="256" cy="256" r="150" fill="none" stroke="#ffffff" strokeWidth="38" />
+      <path d="M256 256 L256 150 M256 256 L342 302" stroke="#ffffff"
+        strokeWidth="38" strokeLinecap="round" fill="none" />
+      <circle cx="256" cy="256" r="26" fill="#e8a13a" />
+    </svg>
+  );
+}
+
+
+// Inline flag icons for the language switcher (no external images).
+function FlagLv() {
+  return (
+    <svg className="flag" viewBox="0 0 60 30" aria-hidden="true" focusable="false">
+      <rect width="60" height="30" fill="#9e3039" />
+      <rect y="12" width="60" height="6" fill="#ffffff" />
+    </svg>
+  );
+}
+
+function FlagUk() {
+  return (
+    <svg className="flag" viewBox="0 0 60 30" aria-hidden="true" focusable="false">
+      <rect width="60" height="30" fill="#012169" />
+      <path d="M0 0 L60 30 M60 0 L0 30" stroke="#ffffff" strokeWidth="6" />
+      <path d="M0 0 L60 30 M60 0 L0 30" stroke="#c8102e" strokeWidth="2.4" />
+      <path d="M30 0 V30 M0 15 H60" stroke="#ffffff" strokeWidth="10" />
+      <path d="M30 0 V30 M0 15 H60" stroke="#c8102e" strokeWidth="6" />
+    </svg>
   );
 }
 

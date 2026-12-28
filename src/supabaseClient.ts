@@ -21,6 +21,11 @@ const FALLBACK_ANON_KEY = "sb_publishable_EUvFdLs8UtE3p28N4ZGHJA_KiSb0tE_";
 const url = import.meta.env.VITE_SUPABASE_URL || FALLBACK_URL;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || FALLBACK_ANON_KEY;
 
+// Exported for the connectivity ping (src/connectivity.ts); the anon
+// key is public by design, see above.
+export const supabaseUrl = url;
+export const supabaseAnonKey = anonKey;
+
 export const supabaseConfigured = anonKey !== "REPLACE_WITH_ANON_KEY" && anonKey.length > 20;
 
 export const supabase: SupabaseClient | null = supabaseConfigured
