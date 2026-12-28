@@ -116,8 +116,20 @@ Supabase project: `fytgehgzacvozexcojkf`
   continues; sync resumes after restoring it in the dashboard.
 
 Still later: Excel/PDF report export and tidy researcher table; cohort
-views; life-timeline visualisation; PWA offline install; remaining five
-UI languages.
+views; life-timeline visualisation; remaining five UI languages.
+
+## Offline use (PWA)
+
+The production build is an installable PWA (`public/manifest.webmanifest`
++ `public/sw.js`, registered in `src/main.tsx`). The **first load needs
+internet**; after that the app shell and assets are cached by the service
+worker, so reloading with no connection opens the app with all local
+IndexedDB data, and interviews can continue offline. Sync resumes
+automatically when the connection returns. To install: open the site in
+Chrome/Edge and use "Install app" (or "Add to Home screen" on mobile).
+Navigations are network-first, so a new deploy is picked up when online;
+hashed assets are cache-first. Bump `CACHE_VERSION` in `public/sw.js`
+when its logic changes.
 
 ## Data notes
 
