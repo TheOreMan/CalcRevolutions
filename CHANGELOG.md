@@ -5,6 +5,22 @@
 `src/domain/version.ts` un `src/domain/changelog.ts` (testi pārbauda, ka
 tie sakrīt). Versiju vēsture lietotnē redzama visiem lietotājiem kājenē.
 
+## [0.4.5] — 2026-12-28
+
+- Privātuma labojums: pēc izrakstīšanās respondentu dati vairs nav
+  redzami vai rediģējami — rādās pieteikšanās ekrāns, un jaunu
+  respondentu izveidot vai importēt nevar. Palīdzība un versiju
+  vēsture paliek pieejama visiem.
+- Mobilais izkārtojums: lietotne pielāgota tālruņa ekrānam (arī
+  instalētai kā lietotne) — lapa vairs neiziet ārpus ekrāna platuma,
+  galvene un pogas aplaužas, tabulas ritinās savā rāmī, ievades lauki
+  kārtojas viens zem otra.
+- Lokālie dati ierīcē ir piesaistīti kontam: cits lietotājs tajā
+  pašā pārlūkā tavus lokālos respondentus neredz un nesinhronizē ar
+  savu kontu. Nesinhronizētas izmaiņas pēc izrakstīšanās saglabājas
+  un ir redzamas, piesakoties atkal ar to pašu kontu; izrakstoties
+  lietotne par tām brīdina.
+
 ## [0.4.4] — 2026-12-28
 
 - Katrs lietotājs sadaļā "Mans konts" var ievadīt savu vārdu un

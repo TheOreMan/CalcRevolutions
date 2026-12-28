@@ -5,7 +5,7 @@
 // never silently overwritten — it is stored locally and resolved by a
 // human in the conflict UI. Server keeps every version in history.
 
-import { db } from "./db";
+import type { CalcDb } from "./db";
 import { supabase } from "./supabaseClient";
 import type { Period, Respondent } from "./domain/types";
 
@@ -186,7 +186,15 @@ function emptyReport(): SyncReport {
   return { pulled: 0, pushed: 0, conflicts: 0, errors: [], at: "", offline: false };
 }
 
-async function pullAll(report: SyncReport): Promise<void> {
+/** Abort sync if the signed-in user changed since it started, so one
+ * user's local records are never pushed under another account. */
+async function sessionStill(expectedUserId: string): Promise<boolean> {
+  if (!supabase) return false;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user.id === expectedUserId;
+}
+
+async function pullAll(db: CalcDb, report: SyncReport): Promise<void> {
   if (!supabase) return;
   const { data, error } = await supabase
     .from("respondents")
@@ -212,7 +220,7 @@ async function pullAll(report: SyncReport): Promise<void> {
   }
 }
 
-async function pushOne(r: LocalRespondent, report: SyncReport): Promise<void> {
+async function pushOne(db: CalcDb, r: LocalRespondent, report: SyncReport): Promise<void> {
   if (!supabase) return;
   const { data, error } = await supabase.rpc("push_respondent", {
     p_id: r.uuid,
@@ -270,18 +278,30 @@ async function pushOne(r: LocalRespondent, report: SyncReport): Promise<void> {
  * push every dirty record that is not already in conflict.
  * Researcher role is read-only: pass canWrite=false to only pull.
  */
-export async function syncNow(canWrite: boolean): Promise<SyncReport> {
+export async function syncNow(
+  db: CalcDb,
+  canWrite: boolean,
+  expectedUserId: string,
+): Promise<SyncReport> {
   const report: SyncReport = { ...emptyReport(), at: new Date().toISOString() };
   if (!supabase) {
     report.errors.push("supabase-not-configured");
     return report;
   }
   try {
-    await pullAll(report);
+    if (!(await sessionStill(expectedUserId))) {
+      report.errors.push("session-changed");
+      return report;
+    }
+    await pullAll(db, report);
     if (canWrite && !report.offline) {
       const dirty = (await db.respondents.toArray()).filter((r) => r.dirty && !r.conflict);
       for (const r of dirty) {
-        await pushOne(r, report);
+        if (!(await sessionStill(expectedUserId))) {
+          report.errors.push("session-changed");
+          break;
+        }
+        await pushOne(db, r, report);
         if (report.offline) break; // network went away mid-sync; rest waits
       }
     }
@@ -304,9 +324,12 @@ export type ConflictChoice = "mine" | "theirs" | "merge";
  * Returns merge details when choice is "merge".
  */
 export async function resolveConflict(
+  db: CalcDb,
   uuid: string,
   choice: ConflictChoice,
+  expectedUserId: string,
 ): Promise<{ ok: boolean; error?: string; merge?: MergeResult }> {
+  if (!(await sessionStill(expectedUserId))) return { ok: false, error: "session-changed" };
   const local = await db.respondents.get(uuid);
   if (!local?.conflict) return { ok: false, error: "no-conflict" };
   const { serverData, serverRevision, serverDeleted } = local.conflict;
@@ -343,7 +366,7 @@ export async function resolveConflict(
   };
   await db.respondents.put(record);
   const report: SyncReport = emptyReport();
-  await pushOne(record, report);
+  await pushOne(db, record, report);
   if (report.offline) return { ok: false, error: "offline", merge };
   if (report.errors.length > 0) return { ok: false, error: report.errors.join("; "), merge };
   if (report.conflicts > 0) return { ok: false, error: "conflict-again", merge };

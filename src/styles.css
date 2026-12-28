@@ -61,3 +61,51 @@ button.footer-brand:hover { text-decoration: underline; }
 button.lang-btn { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 button.lang-btn .flag { width: 22px; height: 11px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.25); flex: none; }
 header button.lang-btn.active { background: #2f6fed; color: #fff; border-color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+
+/* --- Responsive layout (0.4.5): phones ~360-430px, installed PWA --- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { max-width: 100%; overflow-x: hidden; }
+header { flex-wrap: wrap; gap: 10px 16px; }
+header > *, .row > *, footer > * { min-width: 0; }
+input, select, textarea { max-width: 100%; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.table-scroll table { min-width: 520px; }
+.table-scroll th:first-child, .table-scroll td:first-child {
+  position: sticky; left: 0; background: #fff; z-index: 1;
+}
+.help-formulas { overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  header { flex-direction: column; align-items: stretch; padding: 10px 12px; }
+  header h1 { font-size: 18px; }
+  header .subtitle { font-size: 12px; overflow-wrap: anywhere; }
+  header .row { width: 100%; align-items: center; gap: 8px; }
+  main { padding: 10px; }
+  .card { padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 20px; overflow-wrap: anywhere; }
+  h3 { overflow-wrap: anywhere; }
+  .row { gap: 8px; }
+  /* Form fields stack full-width; 16px avoids iOS focus zoom. */
+  input, select, textarea { font-size: 16px; width: 100%; padding: 8px; }
+  label { flex: 1 1 100%; font-size: 14px; }
+  button { min-height: 40px; padding: 8px 12px; }
+  button.toggle { min-height: 0; width: 100%; overflow-wrap: anywhere; }
+  button.toggle small { display: block; margin-top: 2px; }
+  .daytype { padding: 10px; }
+  .entry { flex-direction: column; align-items: stretch; margin-left: 0 !important; gap: 6px; }
+  .entry .name { min-width: 0; }
+  .entry input[style] { width: 100% !important; }
+  .category-group .row { margin-left: 0 !important; }
+  .category-group select { max-width: 100% !important; }
+  .category-header { align-items: start; }
+  .tabs button { flex: 1 1 auto; }
+  .table-scroll table { min-width: 540px; }
+  .table-scroll .analysis-table { min-width: 460px; }
+  th, td { padding: 6px; }
+  td button { margin-bottom: 4px; }
+  .help-page { line-height: 1.6; }
+  .help-section p, .help-section li { font-size: 16px; overflow-wrap: anywhere; }
+  .help-formulas { font-size: 12.5px; padding: 10px; }
+  .row > div { flex: 1 1 100%; }
+  footer { flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px 16px; }
+}

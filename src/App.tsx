@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { db } from "./db";
+import { claimLegacyDb, dbForOwner, type CalcDb } from "./db";
+import { canAccessData, canShowView, localOwnerKey, showLoginScreen, type AccessState } from "./access";
 import { supabase, supabaseAnonKey, supabaseConfigured, supabaseUrl, type Role } from "./supabaseClient";
 import { nextConnectivity, pingSupabase, type Connectivity } from "./connectivity";
 import {
@@ -45,13 +46,21 @@ type View = "list" | "editor" | "analysis" | "import" | "conflicts" | "versions"
 
 const UNITS: Unit[] = ["min/day", "h/day", "h/week", "h/month"];
 
-const LAST_SYNC_KEY = "calcrevolutions.lastSyncAt";
-
-function storedLastSync(): string {
+// Last-sync timestamp is stored per user, like the local database.
+function storedLastSync(ownerKey: string): string {
   try {
-    return localStorage.getItem(LAST_SYNC_KEY) ?? "";
+    return localStorage.getItem(`calcrevolutions.lastSyncAt.${ownerKey}`) ?? "";
   } catch {
     return "";
+  }
+}
+
+function cachedRole(ownerKey: string): Role | null {
+  try {
+    const r = localStorage.getItem(`calcrevolutions.role.${ownerKey}`);
+    return r === "admin" || r === "interviewer" || r === "researcher" ? r : null;
+  } catch {
+    return null;
   }
 }
 
@@ -85,6 +94,10 @@ export default function App() {
   const [savedAt, setSavedAt] = useState<string>("");
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  // False until the initial session lookup resolves; respondent data
+  // stays hidden until then so nothing flashes before we know who is
+  // signed in. Local-only mode needs no session.
+  const [authReady, setAuthReady] = useState(!supabaseConfigured);
   const [role, setRole] = useState<Role | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
   // False until migration 0002 has been run (display_name column missing);
@@ -100,7 +113,7 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   // ISO timestamp of the last successful sync, persisted across reloads
   // so it does not reset to "never" on every page load.
-  const [lastSync, setLastSync] = useState<string>(storedLastSync);
+  const [lastSync, setLastSync] = useState<string>("");
   const [syncErrors, setSyncErrors] = useState<string[]>([]);
   // Connectivity is actively pinged (navigator.onLine stays true when
   // Wi-Fi is up but internet is gone). Until the first ping answers we
@@ -114,15 +127,37 @@ export default function App() {
   const roleRef = useRef<Role | null>(null);
   roleRef.current = role;
 
+  const accessState: AccessState = {
+    configured: supabaseConfigured,
+    authReady,
+    userId,
+    recovery,
+  };
+  const ownerKey = localOwnerKey(accessState);
+  const activeDb: CalcDb | null = ownerKey ? dbForOwner(ownerKey) : null;
+  const dataAccessible = canAccessData(accessState);
+  const ownerRef = useRef<string | null>(null);
+  ownerRef.current = ownerKey;
+  const userIdRef = useRef<string | null>(null);
+  userIdRef.current = userId;
+
   const reload = useCallback(async () => {
-    const all = await db.respondents.toArray();
+    const owner = ownerRef.current;
+    if (!owner) { setRespondents([]); return; }
+    const all = await dbForOwner(owner).respondents.toArray();
+    if (ownerRef.current !== owner) return; // user changed meanwhile
     setRespondents(all.sort((a, b) => a.id.localeCompare(b.id)));
   }, []);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    // Local-only mode: adopt any pre-0.4.5 shared-database records.
+    if (!supabaseConfigured) void claimLegacyDb("local-only").then(() => reload());
+    else void reload();
+  }, [reload, ownerKey]);
 
   const doSync = useCallback(async () => {
-    if (!supabase || syncing) return;
+    const uid = userIdRef.current;
+    if (!supabase || !uid || syncing) return;
     if (connectivityRef.current === "offline") {
       // Known offline: do not even try; the connectivity check retries
       // sync when the server becomes reachable again.
@@ -130,7 +165,12 @@ export default function App() {
     }
     setSyncing(true);
     try {
-      const report = await syncNow(roleRef.current === "admin" || roleRef.current === "interviewer");
+      const report = await syncNow(
+        dbForOwner(uid),
+        roleRef.current === "admin" || roleRef.current === "interviewer",
+        uid,
+      );
+      if (userIdRef.current !== uid) return; // signed out / switched
       if (report.offline) {
         // Network unreachable despite navigator.onLine: calm offline
         // state, not a red error. Changes simply wait.
@@ -138,11 +178,11 @@ export default function App() {
         setSyncErrors([]);
       } else {
         setConnectivity("online");
-        setSyncErrors(report.errors);
+        setSyncErrors(report.errors.filter((e) => e !== "session-changed"));
         if (report.errors.length === 0) {
           setLastSync(report.at);
           try {
-            localStorage.setItem(LAST_SYNC_KEY, report.at);
+            localStorage.setItem(`calcrevolutions.lastSyncAt.${uid}`, report.at);
           } catch {
             // storage unavailable; timestamp still shows for this session
           }
@@ -154,31 +194,70 @@ export default function App() {
     }
   }, [reload, syncing]);
 
-  // Session + role; auto-sync on login. Local data stays usable offline
-  // and logged out — sync simply does not run without a session.
+  const doSyncRef = useRef(doSync);
+  doSyncRef.current = doSync;
+
+  // Session + role; auto-sync on login. Respondent data is bound to
+  // the signed-in user: signing out (or session expiry) immediately
+  // clears it from the screen and locks the local copy behind login;
+  // the same user's unsynced work is still there at next sign-in.
+  // A locally persisted session keeps working offline.
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
+    let lastUid: string | null | undefined = undefined;
+    const clearUserData = () => {
+      setRespondents([]);
+      setSelectedUuid(null);
+      setPreviews([]);
+      setSearch("");
+      setSyncErrors([]);
+      setSavedAt("");
+      setLastSync("");
+    };
     const applySession = async (email: string | null, uid: string | null) => {
+      if (uid !== lastUid) {
+        // Signed out, expired, or a different user: nothing of the
+        // previous user's data may remain visible.
+        clearUserData();
+        setRole(uid ? cachedRole(uid) : null);
+        setDisplayName(null);
+        if (!uid) setView((v) => (v === "help" || v === "versions" ? v : "list"));
+      }
+      lastUid = uid;
       setUserEmail(email);
       setUserId(uid);
-      if (!uid) { setRole(null); setDisplayName(null); return; }
-      const userId = uid;
+      userIdRef.current = uid;
+      setAuthReady(true);
+      if (!uid) return;
+      setLastSync(storedLastSync(uid));
+      await claimLegacyDb(uid);
+      if (userIdRef.current !== uid) return;
+      await reload();
       const { data, error } = await client.from("profiles")
-        .select("role,display_name").eq("id", userId).single();
+        .select("role,display_name").eq("id", uid).single();
+      if (userIdRef.current !== uid) return;
       if (error && isDisplayNameMissing(error)) {
         // Migration 0002 not run yet: fall back to role only.
         setNameAvailable(false);
         const { data: fallback } = await client.from("profiles")
-          .select("role").eq("id", userId).single();
-        setRole((fallback?.role as Role) ?? "interviewer");
+          .select("role").eq("id", uid).single();
+        if (userIdRef.current !== uid) return;
+        const r = (fallback?.role as Role) ?? cachedRole(uid) ?? "interviewer";
+        setRole(r);
+        roleRef.current = r;
         setDisplayName(null);
-      } else {
+      } else if (!error) {
         setNameAvailable(true);
-        setRole((data?.role as Role) ?? "interviewer");
+        const r = (data?.role as Role) ?? "interviewer";
+        setRole(r);
+        roleRef.current = r;
+        try { localStorage.setItem(`calcrevolutions.role.${uid}`, r); } catch { /* ignore */ }
         setDisplayName(cleanDisplayName(data?.display_name as string | null));
       }
-      void doSync();
+      // On profile fetch failure (offline) the cached role stands, so
+      // a researcher stays read-only and offline work keeps its rules.
+      void doSyncRef.current();
     };
     void client.auth.getSession().then(({ data }) =>
       applySession(data.session?.user.email ?? null, data.session?.user.id ?? null));
@@ -198,8 +277,6 @@ export default function App() {
   // flips the badge to offline immediately (no sync attempt needed);
   // offline -> online triggers one sync. Pings never trigger sync by
   // themselves otherwise.
-  const doSyncRef = useRef(doSync);
-  doSyncRef.current = doSync;
   useEffect(() => {
     if (!supabaseConfigured) {
       const onOnline = () => setConnectivity("online");
@@ -255,7 +332,19 @@ export default function App() {
     setLoginPassword("");
   };
 
-  const logout = async () => { await supabase?.auth.signOut(); };
+  const logout = async () => {
+    const unsynced = respondents.filter((r) => r.dirty || r.conflict).length;
+    if (unsynced > 0 && !window.confirm(
+      `${t(lang, "logoutUnsynced")} (${unsynced})`,
+    )) return;
+    // Clear the screen immediately; the auth event locks the rest.
+    // Local data stays on this device, bound to this account.
+    setRespondents([]);
+    setSelectedUuid(null);
+    setPreviews([]);
+    setView("list");
+    await supabase?.auth.signOut();
+  };
 
   const forgotPassword = async () => {
     if (!supabase) return;
@@ -275,18 +364,22 @@ export default function App() {
     }
   };
 
-  // Guard: users view is admin-only, account view needs a session
-  // (a recovery session counts). Direct state access falls back to list.
+  // Guard: data views need a session (see access.ts), users view is
+  // admin-only, account view needs a session (recovery counts).
+  // Direct state access falls back to the list / login screen.
   useEffect(() => {
     if (view === "users" && role !== null && role !== "admin") setView("list");
-    if (view === "users" && !userEmail) setView("list");
-    if (view === "account" && !userEmail && !recovery) setView("list");
-  }, [view, role, userEmail, recovery]);
+    if (!canShowView(accessState, view)) setView("list");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, role, userId, authReady, recovery]);
 
   const selected = respondents.find((r) => r.uuid === selectedUuid) ?? null;
 
   const save = useCallback(async (r: Respondent) => {
-    const existing = await db.respondents.get(r.uuid);
+    const owner = ownerRef.current;
+    if (!owner) return null; // signed out: nothing may be written
+    const database = dbForOwner(owner);
+    const existing = await database.respondents.get(r.uuid);
     const updated: LocalRespondent = {
       ...(existing ?? asLocal(r)),
       ...r,
@@ -298,7 +391,8 @@ export default function App() {
       updatedAt: new Date().toISOString(),
       revision: r.revision + 1,
     };
-    await db.respondents.put(updated);
+    await database.respondents.put(updated);
+    if (ownerRef.current !== owner) return updated;
     setRespondents((prev) => {
       const rest = prev.filter((x) => x.uuid !== updated.uuid);
       return [...rest, updated].sort((a, b) => a.id.localeCompare(b.id));
@@ -318,14 +412,15 @@ export default function App() {
   );
 
   const createRespondent = async () => {
+    if (!dataAccessible || role === "researcher") return;
     const r = emptyRespondent();
-    await save(r);
+    if (!(await save(r))) return;
     setSelectedUuid(r.uuid);
     setView("editor");
   };
 
   const onImportFiles = async (files: FileList | null) => {
-    if (!files) return;
+    if (!files || !dataAccessible || role === "researcher") return;
     const existingIds = respondents.map((r) => r.id);
     const results: ImportPreview[] = [];
     for (const file of Array.from(files)) {
@@ -336,17 +431,18 @@ export default function App() {
   };
 
   const confirmImport = async (preview: ImportPreview) => {
-    if (preview.duplicateId) return;
+    if (preview.duplicateId || !dataAccessible || role === "researcher") return;
     await save(preview.respondent);
     setPreviews((prev) => prev.filter((p) => p !== preview));
   };
 
   const deleteRespondent = async (r: LocalRespondent) => {
+    if (!activeDb || !dataAccessible || role === "researcher") return;
     if (!window.confirm(t(lang, "confirmDelete"))) return;
     if (r.baseRevision === null) {
-      await db.respondents.delete(r.uuid); // never synced: nothing to tombstone
+      await activeDb.respondents.delete(r.uuid); // never synced: nothing to tombstone
     } else {
-      await db.respondents.put({ ...r, deletedAt: new Date().toISOString(), dirty: true });
+      await activeDb.respondents.put({ ...r, deletedAt: new Date().toISOString(), dirty: true });
     }
     setView("list");
     await reload();
@@ -373,7 +469,7 @@ export default function App() {
           <div className="subtitle">{t(lang, "appSubtitle")} · <span title={t(lang, "metTableHint")}>{t(lang, "metTable")}: {MET_TABLE_VERSION}</span></div>
         </div>
         <div className="row">
-          {savedAt && <small>{t(lang, "autosaved")} {savedAt}</small>}
+          {savedAt && dataAccessible && <small>{t(lang, "autosaved")} {savedAt}</small>}
           <span className={`badge badge-${connectivity}`}>
             {t(lang, connectivity === "checking" ? "checkingConnection" : connectivity)}
           </span>
@@ -397,17 +493,6 @@ export default function App() {
               <button className={view === "account" ? "active" : ""}
                 onClick={() => setView("account")}>{t(lang, "myAccount")}</button>
               <button onClick={() => void logout()}>{t(lang, "logout")}</button>
-            </>
-          )}
-          {supabaseConfigured && !userEmail && (
-            <>
-              <input placeholder={t(lang, "email")} type="email" value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)} />
-              <input placeholder={t(lang, "password")} type="password" value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void login(); }} />
-              <button onClick={() => void login()}>{t(lang, "login")}</button>
-              <button onClick={() => void forgotPassword()}>{t(lang, "forgotPassword")}</button>
             </>
           )}
           <button className={view === "help" ? "active" : ""}
@@ -436,10 +521,10 @@ export default function App() {
         {authMessage && (
           <section className="card">{authMessage}</section>
         )}
-        {role === "researcher" && (
+        {role === "researcher" && dataAccessible && (
           <section className="card warn">{t(lang, "readOnly")}</section>
         )}
-        {syncErrors.length > 0 && (
+        {syncErrors.length > 0 && dataAccessible && (
           <section className="card closure-bad">
             {t(lang, "syncErrors")}: {syncErrors.join("; ")}
           </section>
@@ -451,15 +536,38 @@ export default function App() {
               : t(lang, "offlineLocal")}
           </section>
         )}
-        {conflicts.length > 0 && view !== "conflicts" && (
+        {dataAccessible && conflicts.length > 0 && view !== "conflicts" && (
           <section className="card">
             <button className="primary" onClick={() => setView("conflicts")}>
               {t(lang, "conflicts")} ({conflicts.length})
             </button>
           </section>
         )}
-        {view === "conflicts" && (
-          <Conflicts lang={lang} conflicts={conflicts}
+        {supabaseConfigured && !authReady && view !== "help" && view !== "versions" && (
+          <section className="card">{t(lang, "checkingSession")}</section>
+        )}
+        {showLoginScreen(accessState, view) && (
+          <section className="card">
+            <h2>{t(lang, "loginTitle")}</h2>
+            <p>{t(lang, "loginHint")}</p>
+            {connectivity === "offline" && (
+              <p className="warn">{t(lang, "loginNeedsConnection")}</p>
+            )}
+            <div className="row">
+              <input placeholder={t(lang, "email")} type="email" value={loginEmail}
+                autoComplete="username"
+                onChange={(e) => setLoginEmail(e.target.value)} />
+              <input placeholder={t(lang, "password")} type="password" value={loginPassword}
+                autoComplete="current-password"
+                onChange={(e) => setLoginPassword(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void login(); }} />
+              <button className="primary" onClick={() => void login()}>{t(lang, "login")}</button>
+              <button onClick={() => void forgotPassword()}>{t(lang, "forgotPassword")}</button>
+            </div>
+          </section>
+        )}
+        {view === "conflicts" && dataAccessible && activeDb && userId && (
+          <Conflicts lang={lang} conflicts={conflicts} database={activeDb} userId={userId}
             onResolved={async () => { await reload(); }} />
         )}
         {view === "versions" && (
@@ -468,20 +576,20 @@ export default function App() {
         {view === "help" && (
           <HelpPage lang={lang} onBack={() => setView(prevView)} />
         )}
-        {view === "users" && role === "admin" && (
+        {view === "users" && role === "admin" && canShowView(accessState, view) && (
           <UserAdmin lang={lang} currentUserId={userId} online={online}
             onOwnRoleChanged={(r) => { setRole(r); if (r !== "admin") setView("list"); }} />
         )}
-        {view === "users" && role !== "admin" && (
+        {view === "users" && role !== "admin" && canShowView(accessState, view) && (
           <section className="card warn">{t(lang, "usersOffline")}</section>
         )}
-        {view === "account" && (userEmail || recovery) && (
+        {view === "account" && canShowView(accessState, view) && (
           <Account lang={lang} email={userEmail} recovery={recovery}
             displayName={displayName} nameAvailable={nameAvailable} online={online}
             onNameSaved={setDisplayName}
             onPasswordSet={() => { setRecovery(false); setView("list"); }} />
         )}
-        {view === "list" && (
+        {view === "list" && dataAccessible && (
           <section className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h2>{t(lang, "respondents")}</h2>
@@ -501,7 +609,8 @@ export default function App() {
                 )}
               </div>
             </div>
-            <table>
+            <div className="table-scroll">
+            <table className="respondent-table">
               <thead>
                 <tr>
                   <th>ID</th><th>{t(lang, "status")}</th>
@@ -541,10 +650,11 @@ export default function App() {
                 ))}
               </tbody>
             </table>
+            </div>
           </section>
         )}
 
-        {view === "import" && (
+        {view === "import" && dataAccessible && role !== "researcher" && (
           <section className="card">
             <button onClick={() => setView("list")}>{t(lang, "back")}</button>
             <h2>{t(lang, "importTitle")}</h2>
@@ -579,7 +689,7 @@ export default function App() {
           </section>
         )}
 
-        {(view === "editor" || view === "analysis") && selected && (
+        {(view === "editor" || view === "analysis") && dataAccessible && selected && (
           <>
             <div className="row tabs" style={{ marginBottom: 12 }}>
               <button onClick={() => setView("list")}>{t(lang, "back")}</button>
@@ -745,7 +855,8 @@ function UserAdmin({
       {loading ? (
         <p>{t(lang, "usersLoading")}</p>
       ) : (
-        <table>
+        <div className="table-scroll">
+        <table className="users-table">
           <thead>
             <tr>
               <th>{t(lang, "userEmail")}</th>
@@ -786,6 +897,7 @@ function UserAdmin({
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );
@@ -1296,7 +1408,8 @@ function CategoryTable({
   total: CategoryTotals;
 }) {
   return (
-    <table>
+    <div className="table-scroll">
+    <table className="analysis-table">
       <thead>
         <tr>
           <th>{t(lang, "category")}</th>
@@ -1322,6 +1435,7 @@ function CategoryTable({
         </tr>
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -1408,15 +1522,17 @@ function Analysis({
 }
 
 function Conflicts({
-  lang, conflicts, onResolved,
+  lang, conflicts, database, userId, onResolved,
 }: {
   lang: Language;
   conflicts: LocalRespondent[];
+  database: CalcDb;
+  userId: string;
   onResolved: () => Promise<void>;
 }) {
   const [message, setMessage] = useState("");
   const resolve = async (uuid: string, choice: ConflictChoice) => {
-    const res = await resolveConflict(uuid, choice);
+    const res = await resolveConflict(database, uuid, choice, userId);
     if (!res.ok) setMessage(res.error ?? "error");
     else if (res.merge && res.merge.differingPeriods.length > 0) {
       setMessage(
