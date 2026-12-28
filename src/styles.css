@@ -40,3 +40,12 @@ button.footer-link { border: 0; background: transparent; padding: 4px 0; color: 
 .version-entry:last-child { border-bottom: 0; }
 .version-entry h3 { margin-bottom: 4px; }
 .version-entry ul { margin: 4px 0 8px; }
+header button.active { background: #2f6fed; color: #fff; border-color: #2f6fed; }
+.help-page { line-height: 1.55; }
+.help-toc { display: flex; flex-direction: column; gap: 2px; margin: 12px 0 20px; }
+.help-toc a { color: #2f6fed; text-decoration: none; font-size: 14px; }
+.help-toc a:hover { text-decoration: underline; }
+.help-section { border-top: 1px solid #e3e7ef; padding: 8px 0 12px; }
+.help-section h3 { margin-bottom: 6px; }
+.help-section p, .help-section li { font-size: 15px; }
+.help-formulas { background: #f0f3f9; border: 1px solid #dde2ea; border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; }

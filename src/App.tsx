@@ -23,7 +23,9 @@ import {
 import { t, warningLabel } from "./domain/i18n";
 import { APP_VERSION } from "./domain/version";
 import { CHANGELOG } from "./domain/changelog";
+import { HELP } from "./domain/help";
 import { parseLegacyWorkbook, type ImportPreview } from "./domain/legacyExcel";
+import { decideRoleChange, type UserProfile } from "./domain/users";
 import {
   duplicateDayType,
   emptyPeriod,
@@ -38,7 +40,7 @@ import {
   type Unit,
 } from "./domain/types";
 
-type View = "list" | "editor" | "analysis" | "import" | "conflicts" | "versions";
+type View = "list" | "editor" | "analysis" | "import" | "conflicts" | "versions" | "users" | "account" | "help";
 
 const UNITS: Unit[] = ["min/day", "h/day", "h/week", "h/month"];
 
@@ -81,10 +83,15 @@ export default function App() {
   const [previews, setPreviews] = useState<ImportPreview[]>([]);
   const [savedAt, setSavedAt] = useState<string>("");
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
+  const [recovery, setRecovery] = useState(
+    () => window.location.hash.includes("type=recovery"),
+  );
   const [syncing, setSyncing] = useState(false);
   // ISO timestamp of the last successful sync, persisted across reloads
   // so it does not reset to "never" on every page load.
@@ -139,16 +146,22 @@ export default function App() {
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
-    const applySession = async (email: string | null, userId: string | null) => {
+    const applySession = async (email: string | null, uid: string | null) => {
       setUserEmail(email);
-      if (!userId) { setRole(null); return; }
+      setUserId(uid);
+      if (!uid) { setRole(null); return; }
+      const userId = uid;
       const { data } = await client.from("profiles").select("role").eq("id", userId).single();
       setRole((data?.role as Role) ?? "interviewer");
       void doSync();
     };
     void client.auth.getSession().then(({ data }) =>
       applySession(data.session?.user.email ?? null, data.session?.user.id ?? null));
-    const { data: sub } = client.auth.onAuthStateChange((_e, session) => {
+    const { data: sub } = client.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setRecovery(true);
+        setView("account");
+      }
       void applySession(session?.user.email ?? null, session?.user.id ?? null);
     });
     return () => sub.subscription.unsubscribe();
@@ -172,11 +185,37 @@ export default function App() {
     const { error } = await supabase.auth.signInWithPassword({
       email: loginEmail, password: loginPassword,
     });
-    if (error) setLoginError(error.message);
+    if (error) setLoginError(`${t(lang, "loginFailed")}: ${error.message}`);
     setLoginPassword("");
   };
 
   const logout = async () => { await supabase?.auth.signOut(); };
+
+  const forgotPassword = async () => {
+    if (!supabase) return;
+    setLoginError("");
+    setAuthMessage("");
+    if (!loginEmail.trim()) {
+      setLoginError(t(lang, "enterEmailFirst"));
+      return;
+    }
+    const redirectTo = window.location.origin + import.meta.env.BASE_URL;
+    const { error } = await supabase.auth.resetPasswordForEmail(loginEmail.trim(), { redirectTo });
+    if (error) {
+      setLoginError(`${t(lang, "resetEmailFailed")}: ${error.message}`);
+    } else {
+      // Same wording whether or not the account exists (no enumeration).
+      setAuthMessage(t(lang, "resetEmailSent"));
+    }
+  };
+
+  // Guard: users view is admin-only, account view needs a session
+  // (a recovery session counts). Direct state access falls back to list.
+  useEffect(() => {
+    if (view === "users" && role !== null && role !== "admin") setView("list");
+    if (view === "users" && !userEmail) setView("list");
+    if (view === "account" && !userEmail && !recovery) setView("list");
+  }, [view, role, userEmail, recovery]);
 
   const selected = respondents.find((r) => r.uuid === selectedUuid) ?? null;
 
@@ -261,7 +300,7 @@ export default function App() {
       <header>
         <div>
           <h1>{t(lang, "appTitle")}</h1>
-          <div className="subtitle">{t(lang, "appSubtitle")} · MET {MET_TABLE_VERSION}</div>
+          <div className="subtitle">{t(lang, "appSubtitle")} · <span title={t(lang, "metTableHint")}>{t(lang, "metTable")}: {MET_TABLE_VERSION}</span></div>
         </div>
         <div className="row">
           {savedAt && <small>{t(lang, "autosaved")} {savedAt}</small>}
@@ -281,6 +320,12 @@ export default function App() {
                 {t(lang, "lastSync")}:{" "}
                 {lastSync ? new Date(lastSync).toLocaleString() : t(lang, "never")}
               </small>
+              {role === "admin" && (
+                <button className={view === "users" ? "active" : ""}
+                  onClick={() => setView("users")}>{t(lang, "users")}</button>
+              )}
+              <button className={view === "account" ? "active" : ""}
+                onClick={() => setView("account")}>{t(lang, "myAccount")}</button>
               <button onClick={() => void logout()}>{t(lang, "logout")}</button>
             </>
           )}
@@ -292,8 +337,13 @@ export default function App() {
                 onChange={(e) => setLoginPassword(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") void login(); }} />
               <button onClick={() => void login()}>{t(lang, "login")}</button>
+              <button onClick={() => void forgotPassword()}>{t(lang, "forgotPassword")}</button>
             </>
           )}
+          <button className={view === "help" ? "active" : ""}
+            onClick={() => { if (view !== "help" && view !== "versions") setPrevView(view); setView("help"); }}>
+            {t(lang, "help")}
+          </button>
           <button onClick={() => setLang("lv")} disabled={lang === "lv"}>LV</button>
           <button onClick={() => setLang("en")} disabled={lang === "en"}>EN</button>
         </div>
@@ -303,7 +353,10 @@ export default function App() {
           <section className="card warn">{t(lang, "supabaseNotConfigured")}</section>
         )}
         {loginError && (
-          <section className="card closure-bad">{t(lang, "loginFailed")}: {loginError}</section>
+          <section className="card closure-bad">{loginError}</section>
+        )}
+        {authMessage && (
+          <section className="card">{authMessage}</section>
         )}
         {role === "researcher" && (
           <section className="card warn">{t(lang, "readOnly")}</section>
@@ -333,6 +386,20 @@ export default function App() {
         )}
         {view === "versions" && (
           <VersionHistory lang={lang} onBack={() => setView(prevView)} />
+        )}
+        {view === "help" && (
+          <HelpPage lang={lang} onBack={() => setView(prevView)} />
+        )}
+        {view === "users" && role === "admin" && (
+          <UserAdmin lang={lang} currentUserId={userId} online={online}
+            onOwnRoleChanged={(r) => { setRole(r); if (r !== "admin") setView("list"); }} />
+        )}
+        {view === "users" && role !== "admin" && (
+          <section className="card warn">{t(lang, "usersOffline")}</section>
+        )}
+        {view === "account" && (userEmail || recovery) && (
+          <Account lang={lang} email={userEmail} recovery={recovery}
+            onPasswordSet={() => { setRecovery(false); setView("list"); }} />
         )}
         {view === "list" && (
           <section className="card">
@@ -459,12 +526,220 @@ export default function App() {
         <span>
           <strong>CalcRevolutions</strong> v{APP_VERSION} · {t(lang, "footerTagline")}
         </span>
-        <button className="footer-link"
-          onClick={() => { if (view !== "versions") setPrevView(view); setView("versions"); }}>
-          {t(lang, "versionHistory")}
-        </button>
+        <span className="row">
+          <button className="footer-link"
+            onClick={() => { if (view !== "help" && view !== "versions") setPrevView(view); setView("help"); }}>
+            {t(lang, "help")}
+          </button>
+          <button className="footer-link"
+            onClick={() => { if (view !== "versions" && view !== "help") setPrevView(view); setView("versions"); }}>
+            {t(lang, "versionHistory")}
+          </button>
+        </span>
       </footer>
     </>
+  );
+}
+
+const ROLES: Role[] = ["admin", "interviewer", "researcher"];
+
+function UserAdmin({
+  lang, currentUserId, online, onOwnRoleChanged,
+}: {
+  lang: Language;
+  currentUserId: string | null;
+  online: boolean;
+  onOwnRoleChanged: (role: Role) => void;
+}) {
+  const [profiles, setProfiles] = useState<UserProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!supabase) { setLoading(false); return; }
+    setLoading(true);
+    const { data, error: err } = await supabase
+      .from("profiles")
+      .select("id,email,role,created_at")
+      .order("email");
+    setLoading(false);
+    if (err) {
+      setError(`${t(lang, "usersLoadFailed")}: ${err.message}`);
+    } else {
+      setError("");
+      setProfiles((data ?? []) as UserProfile[]);
+    }
+  }, [lang]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const changeRole = async (target: UserProfile, newRole: Role) => {
+    if (!supabase) return;
+    setNotice("");
+    setError("");
+    const decision = decideRoleChange(profiles, currentUserId, target.id, newRole);
+    if (!decision.allowed) {
+      if (decision.reason === "last-admin") setError(t(lang, "lastAdminWarning"));
+      return;
+    }
+    if (decision.needsConfirm && !window.confirm(t(lang, "confirmDemoteAdmin"))) return;
+    setBusyId(target.id);
+    const { error: err } = await supabase
+      .from("profiles")
+      .update({ role: newRole })
+      .eq("id", target.id);
+    setBusyId(null);
+    if (err) {
+      setError(`${t(lang, "roleChangeFailed")}: ${err.message}`);
+      await load();
+      return;
+    }
+    setNotice(`${t(lang, "roleChanged")}: ${target.email} → ${t(lang, `role_${newRole}_short`)}`);
+    await load();
+    if (target.id === currentUserId) onOwnRoleChanged(newRole);
+  };
+
+  return (
+    <section className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2>{t(lang, "users")}</h2>
+        <button onClick={() => void load()} disabled={loading || !online}>
+          {t(lang, "refresh")}
+        </button>
+      </div>
+      <p><small className="muted">{t(lang, "usersHint")}</small></p>
+      {!online && <p className="warn">{t(lang, "usersOffline")}</p>}
+      {error && <p className="closure-bad">{error}</p>}
+      {notice && <p>{notice}</p>}
+      {loading ? (
+        <p>{t(lang, "usersLoading")}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t(lang, "userEmail")}</th>
+              <th>{t(lang, "userRole")}</th>
+              <th>{t(lang, "userCreated")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {profiles.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  {p.email}
+                  {p.id === currentUserId && (
+                    <span className="badge" style={{ marginLeft: 8 }}>{t(lang, "you")}</span>
+                  )}
+                </td>
+                <td>
+                  <select value={p.role} disabled={!online || busyId === p.id}
+                    onChange={(e) => void changeRole(p, e.target.value as Role)}>
+                    {ROLES.map((r) => (
+                      <option key={r} value={r}>{t(lang, `role_${r}_short`)}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  {p.created_at
+                    ? new Date(p.created_at).toLocaleDateString(lang === "lv" ? "lv-LV" : "en-GB")
+                    : "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function Account({
+  lang, email, recovery, onPasswordSet,
+}: {
+  lang: Language;
+  email: string | null;
+  recovery: boolean;
+  onPasswordSet: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!supabase) return;
+    setError("");
+    setNotice("");
+    if (password.length < 8) { setError(t(lang, "passwordTooShort")); return; }
+    if (password !== repeat) { setError(t(lang, "passwordsDontMatch")); return; }
+    setBusy(true);
+    const { error: err } = await supabase.auth.updateUser({ password });
+    setBusy(false);
+    if (err) {
+      setError(`${t(lang, "passwordChangeFailed")}: ${err.message}`);
+      return;
+    }
+    setPassword("");
+    setRepeat("");
+    setNotice(t(lang, "passwordChanged"));
+    if (recovery) onPasswordSet();
+  };
+
+  return (
+    <section className="card">
+      <h2>{recovery ? t(lang, "setNewPassword") : t(lang, "myAccount")}</h2>
+      {email && <p><small className="muted">{t(lang, "loggedInAs")} {email}</small></p>}
+      <p><small className="muted">
+        {recovery ? t(lang, "recoveryHint") : t(lang, "changePasswordHint")}
+      </small></p>
+      {error && <p className="closure-bad">{error}</p>}
+      {notice && <p>{notice}</p>}
+      <div className="row">
+        <input type="password" autoComplete="new-password"
+          placeholder={t(lang, "newPassword")} value={password}
+          onChange={(e) => setPassword(e.target.value)} />
+        <input type="password" autoComplete="new-password"
+          placeholder={t(lang, "repeatPassword")} value={repeat}
+          onChange={(e) => setRepeat(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} />
+        <button className="primary" disabled={busy} onClick={() => void submit()}>
+          {recovery ? t(lang, "setNewPassword") : t(lang, "changePassword")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function HelpPage({ lang, onBack }: { lang: Language; onBack: () => void }) {
+  const help = HELP[lang];
+  return (
+    <section className="card help-page">
+      <button onClick={onBack}>{t(lang, "backGeneric")}</button>
+      <h2>{help.title}</h2>
+      <p>{help.intro}</p>
+      <nav className="help-toc">
+        {help.sections.map((section, i) => (
+          <a key={i} href={`#help-${i}`}>{section.heading}</a>
+        ))}
+      </nav>
+      {help.sections.map((section, i) => (
+        <div key={i} id={`help-${i}`} className="help-section">
+          <h3>{section.heading}</h3>
+          {section.paragraphs?.map((paragraph, j) => <p key={j}>{paragraph}</p>)}
+          {section.bullets && (
+            <ul>
+              {section.bullets.map((bullet, j) => <li key={j}>{bullet}</li>)}
+            </ul>
+          )}
+          {section.formulas && (
+            <pre className="help-formulas">{section.formulas.join("\n")}</pre>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -894,7 +1169,7 @@ function Analysis({
           </select>
         </label>
       </div>
-      <p><small className="muted">MET {MET_TABLE_VERSION} · kcal/week = MET-hours/day / 24 × BMR × 7</small></p>
+      <p><small className="muted"><span title={t(lang, "metTableHint")}>{t(lang, "metTable")}: {MET_TABLE_VERSION}</span> · kcal/week = MET-hours/day / 24 × BMR × 7</small></p>
 
       <h3>
         {t(lang, "overallAnalysis")}
