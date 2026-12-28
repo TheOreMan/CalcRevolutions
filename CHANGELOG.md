@@ -5,6 +5,22 @@
 `src/domain/version.ts` un `src/domain/changelog.ts` (testi pārbauda, ka
 tie sakrīt). Versiju vēsture lietotnē redzama visiem lietotājiem kājenē.
 
+## [0.4.3] — 2026-12-28
+
+- Salabota tiešsaistes/bezsaistes statusa noteikšana: savienojums tagad
+  tiek aktīvi pārbaudīts (ielādējot lapu, ik pēc 30 sekundēm un
+  atgriežoties cilnē), tāpēc "bezsaiste" parādās uzreiz, arī ja Wi-Fi
+  ir ieslēgts, bet interneta nav, un arī pēc lapas pārlādes. Kamēr
+  pārbaude nav atbildējusi, rādās "pārbauda savienojumu…".
+- Galvenes nosaukums "CalcRevolutions" ar ikonu ir klikšķināms un ved
+  uz sākumlapu (respondentu sarakstu); tāpat kājenē.
+- Sadaļā "Mans konts" neitrāls teksts: paroli var mainīt jebkurā laikā.
+- Valodu pārslēdzējam pievienoti karodziņi (LV — Latvijas, EN —
+  Lielbritānijas), aktīvā valoda izcelta.
+- Palīdzības lapā un lietotāju pārvaldībā piebilde, ka uzaicinājuma un
+  paroles atjaunošanas e-pasti nāk no Supabase un cilvēks par tiem
+  iepriekš jābrīdina.
+
 ## [0.4.2] — 2026-12-28
 
 - Pievienota palīdzības lapa "Palīdzība" visiem lietotājiem (arī bez
