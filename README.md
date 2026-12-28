@@ -65,14 +65,27 @@ Supabase project: `fytgehgzacvozexcojkf`
 2. **Lock down sign-ups.** Authentication → Sign In / Providers → Email:
    keep email+password enabled, but turn **off** "Allow new users to
    sign up". Accounts are created manually only.
-3. **Create users.** Authentication → Users → Add user (email +
-   password) for each interviewer/researcher. Each gets role
-   `interviewer` automatically.
+3. **Create users.** Authentication → Users → **Invite user** (the
+   person receives an email and sets their own password) or **Add
+   user** with a temporary password (tell them to change it in the app
+   under "Mans konts" / "My account" after signing in). Each gets role
+   `interviewer` automatically. One account per person is enough — an
+   admin can also conduct interviews with the same account.
+   Invite/reset emails come from Supabase's default sender. For the
+   links in them to land in the app, set in Authentication → URL
+   Configuration:
+   - **Site URL**: `https://theoreman.github.io/CalcRevolutions/`
+   - **Redirect URLs**: add `https://theoreman.github.io/CalcRevolutions/`
 4. **Promote the first admin** in the SQL Editor (replace the email):
    `update public.profiles set role = 'admin' where email = 'you@example.com';`
-   Set other roles the same way (`interviewer` / `researcher`).
-   Roles: admin = everything incl. account management and hard delete;
-   interviewer = sees and edits all respondents; researcher = view only.
+   After that, roles are managed in the app itself: admins see a
+   "Lietotāji" (Users) view listing all profiles with a role dropdown
+   (the last admin cannot be demoted). Roles: admin = everything incl.
+   account management and hard delete; interviewer = sees and edits
+   all respondents; researcher = view only. Users change their own
+   password under "Mans konts"; "Aizmirsu paroli" on the login form
+   sends a reset email. User creation/deletion stays in the Supabase
+   dashboard (it needs the service key, which never goes in the app).
 5. **Give the app the anon key.** Settings → API → copy the `anon`
    public key. Either paste it into `FALLBACK_ANON_KEY` in
    `src/supabaseClient.ts`, or (preferred) add GitHub Actions
@@ -146,6 +159,12 @@ Rollback to a previous version = redeploy that version's code (ask the
 administrator/Muse, naming the version number from the history). Only
 the app code changes; respondent data in Supabase and in browsers is
 not rolled back.
+
+The in-app help page ("Palīdzība" / "Help", content in
+`src/domain/help.ts`, lv/en, visible also logged out) documents the
+workflow and the exact calculation formulas. It must be updated in
+the same release as any feature, workflow or formula change it
+describes — treat a stale help page as a release blocker.
 
 ## Data notes
 

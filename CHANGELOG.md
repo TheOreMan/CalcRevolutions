@@ -5,6 +5,26 @@
 `src/domain/version.ts` un `src/domain/changelog.ts` (testi pārbauda, ka
 tie sakrīt). Versiju vēsture lietotnē redzama visiem lietotājiem kājenē.
 
+## [0.4.2] — 2026-12-28
+
+- Pievienota palīdzības lapa "Palīdzība" visiem lietotājiem (arī bez
+  pieteikšanās), latviski un angliski: darba gaita, 24 h noslēgums,
+  precīzas aprēķinu formulas, brīdinājumu skaidrojumi, bezsaiste un
+  sinhronizācija, Excel imports, lomas un konti, versiju vēsture,
+  datu drošība.
+- Galvenē un analīzē "MET legacy-4.3" tagad rakstīts pašsaprotami:
+  "MET tabula: legacy-4.3" ar paskaidrojumu, ka tā ir apakškategoriju
+  MET vērtību tabulas versija, mantota no CalcReloaded v4.3.
+
+## [0.4.1] — 2026-12-28
+
+- Administratora skats "Lietotāji": visi konti ar lomām, lomu maiņa
+  ar izvēlni (pēdējo administratoru pazemināt nevar).
+- Katrs lietotājs var nomainīt savu paroli sadaļā "Mans konts"
+  (piemēram, pagaidu paroli, ko izveidoja administrators).
+- "Aizmirsu paroli" pieteikšanās formā: atjaunošanas saite e-pastā,
+  jaunas paroles iestatīšana lietotnē.
+
 ## [0.4.0] — 2026-12-28
 
 - Pievienota kājene ar lietotnes nosaukumu un versijas numuru.
