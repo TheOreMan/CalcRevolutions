@@ -14,6 +14,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.4.4",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Katrs lietotājs sadaļā \"Mans konts\" var ievadīt savu vārdu un uzvārdu; administrators to redz lietotāju sarakstā blakus e-pastam, un tas rādās arī galvenē. Ja vārds nav ievadīts, rādās tikai e-pasts. Nepieciešama vienreizēja datubāzes migrācija 0002_display_name.sql; līdz tās palaišanai lietotne strādā kā līdz šim, tikai vārda lauks ir atslēgts.",
+      ],
+      en: [
+        "Each user can enter their first and last name under \"My account\"; the administrator sees it in the user list next to the email, and it also shows in the header. If no name is entered, only the email is shown. Requires the one-time database migration 0002_display_name.sql; until it is run the app works as before, only the name field is disabled.",
+      ],
+    },
+  },
+  {
     version: "0.4.3",
     date: "2026-12-28",
     items: {

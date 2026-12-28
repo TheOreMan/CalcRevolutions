@@ -5,6 +5,7 @@ import type { Role } from "../supabaseClient";
 export interface UserProfile {
   id: string;
   email: string;
+  display_name?: string | null;
   role: Role;
   created_at?: string | null;
 }
@@ -36,4 +37,22 @@ export function decideRoleChange(
   const needsConfirm =
     target.role === "admin" && newRole !== "admin" && targetId !== currentUserId;
   return { allowed: true, needsConfirm };
+}
+
+/** Trimmed display name, or null when empty/missing. */
+export function cleanDisplayName(name: string | null | undefined): string | null {
+  const trimmed = (name ?? "").trim().replace(/\s+/g, " ");
+  return trimmed ? trimmed.slice(0, 100) : null;
+}
+
+/** Name first, email as fallback (admin list / header). */
+export function profileLabel(p: { display_name?: string | null; email: string }): string {
+  return cleanDisplayName(p.display_name) ?? p.email;
+}
+
+/** True when a PostgREST error means display_name column/RPC not migrated yet. */
+export function isDisplayNameMissing(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? "").toLowerCase();
+  return msg.includes("display_name") || msg.includes("set_display_name");
 }

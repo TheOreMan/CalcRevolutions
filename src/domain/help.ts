@@ -122,6 +122,7 @@ export const HELP: Record<Language, HelpContent> = {
           "Jaunu kontu izveido administrators: uzaicinājums pa e-pastu (cilvēks pats iestata paroli) vai konts ar pagaidu paroli, ko cilvēks pēc pieteikšanās nomaina sadaļā \"Mans konts\". Paroli sadaļā \"Mans konts\" var nomainīt jebkurā laikā, ne tikai sākumā. Publiskā reģistrācija ir izslēgta.",
           "Uzaicinājuma un paroles atjaunošanas e-pasti nāk no Supabase (datubāzes pakalpojuma) un tajos nav minēta CalcRevolutions programma — administrators pirms uzaicinājuma nosūtīšanas brīdina cilvēku, ka tāds e-pasts pienāks un saite ved uz CalcRevolutions.",
           "Aizmirstu paroli var atjaunot ar \"Aizmirsu paroli\" pieteikšanās formā — atjaunošanas saite pienāk e-pastā.",
+          "Sadaļā \"Mans konts\" katrs var ievadīt savu vārdu un uzvārdu — tas rādās administratoram lietotāju sarakstā blakus e-pastam un galvenē. Ja vārds nav ievadīts, rādās tikai e-pasts.",
         ],
       },
       {
@@ -248,6 +249,7 @@ export const HELP: Record<Language, HelpContent> = {
           "A new account is created by an administrator: an email invitation (the person sets their own password) or an account with a temporary password, which the person changes under \"My account\" after signing in. The password can be changed under \"My account\" at any time, not only at the start. Public sign-up is disabled.",
           "Invitation and password-reset emails come from Supabase (the database service) and do not mention CalcRevolutions — before sending an invitation, the administrator warns the person that such an email will arrive and that its link leads to CalcRevolutions.",
           "A forgotten password can be reset with \"Forgot password\" on the login form — the reset link arrives by email.",
+          "Under \"My account\" each person can enter their first and last name — it is shown to the administrator in the user list next to the email, and in the header. If no name is entered, only the email is shown.",
         ],
       },
       {
