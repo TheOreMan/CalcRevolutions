@@ -1116,12 +1116,13 @@ function Editor({
               onChange={(e) => update((r) => { r.surveyDate = e.target.value; })} />
           </label>
           <label>{t(lang, "status")}
-            <select value={respondent.status}
+            <select value={respondent.status} title={t(lang, "statusHint")}
               onChange={(e) => update((r) => { r.status = e.target.value as Respondent["status"]; })}>
               <option value="draft">{t(lang, "draft")}</option>
               <option value="complete">{t(lang, "complete")}</option>
               <option value="checked">{t(lang, "checked")}</option>
             </select>
+            <small className="muted">{t(lang, "statusHint")}</small>
           </label>
         </div>
         {warnings.length > 0 && (
