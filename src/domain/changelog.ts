@@ -14,6 +14,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.4.5",
+    date: "2026-12-28",
+    items: {
+      lv: [
+        "Privātuma labojums: pēc izrakstīšanās respondentu dati vairs nav redzami vai rediģējami — rādās pieteikšanās ekrāns, un jaunu respondentu izveidot vai importēt nevar. Palīdzība un versiju vēsture paliek pieejama visiem.",
+        "Mobilais izkārtojums: lietotne pielāgota tālruņa ekrānam (arī instalētai kā lietotne) — lapa vairs neiziet ārpus ekrāna platuma, galvene un pogas aplaužas, tabulas ritinās savā rāmī, ievades lauki kārtojas viens zem otra.",
+        "Lokālie dati ierīcē ir piesaistīti kontam: cits lietotājs tajā pašā pārlūkā tavus lokālos respondentus neredz un nesinhronizē ar savu kontu. Nesinhronizētas izmaiņas pēc izrakstīšanās saglabājas un ir redzamas, piesakoties atkal ar to pašu kontu; izrakstoties lietotne par tām brīdina.",
+      ],
+      en: [
+        "Privacy fix: after signing out, respondent data is no longer visible or editable — a sign-in screen is shown, and creating or importing respondents is not possible. Help and version history remain available to everyone.",
+        "Mobile layout: the app is adapted to phone screens (including installed as an app) — the page no longer overflows the screen width, the header and buttons wrap, tables scroll within their own frame, and input fields stack one below another.",
+        "Local data on the device is bound to the account: another user in the same browser does not see your local respondents or sync them under their account. Unsynced changes are kept after signing out and are visible when you sign in again with the same account; the app warns about them when you sign out.",
+      ],
+    },
+  },
+  {
     version: "0.4.4",
     date: "2026-12-28",
     items: {
